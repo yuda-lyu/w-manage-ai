@@ -1,0 +1,34 @@
+{
+  "name": "w-manage-ai",
+  "version": "1.0.0",
+  "description": "管理多個AI訂閱帳號之登入、切換與依額度自動輪換",
+  "main": "dist/w-manage-ai.umd.js",
+  "dependencies": {
+    "w-dispatch-ai": "^1.0.152",
+    "wsemi": "^1.9.112"
+  },
+  "devDependencies": {
+    "w-package-tools": "^1.1.40"
+  },
+  "scripts": {
+    "test": "mocha --parallel \"test/*.test.mjs\" --timeout 180000",
+    "deploy": "gh-pages -d docs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yuda-lyu/w-manage-ai.git"
+  },
+  "keywords": [
+    "claude",
+    "claude-code",
+    "account",
+    "switch",
+    "quota",
+    "rotate",
+    "帳號切換",
+    "額度輪換",
+    "訂閱帳號"
+  ],
+  "author": "yuda-lyu(semisphere)",
+  "license": "MIT"
+}
