@@ -1,6 +1,6 @@
 {
   "name": "w-manage-ai",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "管理多個AI訂閱帳號之登入、切換與依額度自動輪換",
   "main": "dist/w-manage-ai.umd.js",
   "dependencies": {
