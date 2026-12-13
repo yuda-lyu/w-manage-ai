@@ -3,9 +3,12 @@ import path from 'path'
 import { spawn } from 'child_process'
 import isestr from 'wsemi/src/isestr.mjs'
 import isobj from 'wsemi/src/isobj.mjs'
+import isfun from 'wsemi/src/isfun.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import fsDeleteFolder from 'wsemi/src/fsDeleteFolder.mjs'
+import getQuotaClaude from 'w-dispatch-ai/src/quota/getQuotaClaude.mjs'
 import { getClaudePaths, resolveClaudeExe } from './claudePaths.mjs'
+import { getQuota, pickWindows } from './claudeQuota.mjs'
 import { withDirLocks } from './dirLock.mjs'
 import { readJsonFile, writeTextAtomic, getCredInfo, normEmail, isEmail, slotDirOf, readSlot, writeSlot, listSlotDirs, stringifyLike } from './claudeStore.mjs'
 
@@ -167,24 +170,64 @@ function sameAccount(info, oauthAccount, slot) {
 /**
  * 列出全部槽位與目前使用中之帳號(不含任何權杖)
  *
+ * switchable為可切換: 非使用中、槽位憑證有效, 且登入(refresh token)未過期.
+ * opt.withQuota為true時另以額度查詢函數唯讀查各帳號之額度(access token剩60秒以上者才查; 使用中帳號用Claude Code之設定資料夾, 其餘用槽位資料夾), 不刷新權杖、不送推論請求.
+ *
  * @param {Object} [opt={}] 輸入設定物件, 見getClaudePaths
- * @returns {Promise} 回傳Promise, resolve為[{ email, active, subscriptionType, accessTokenExpiresInMin, refreshTokenExpiresInDays, source, savedAt }]
+ * @param {Boolean} [opt.withQuota=false] 輸入是否查詢各帳號之額度, 非布林視為未給, 預設false
+ * @param {Function} [opt.funGetQuota=getQuotaClaude] 輸入額度查詢函數, 格式同rotateClaude之opt.funGetQuota, 非函數視為未給, 預設getQuotaClaude
+ * @returns {Promise} 回傳Promise, resolve為[{ email, active, switchable, subscriptionType, accessTokenExpiresInMin, refreshTokenExpiresInDays, source, savedAt }]; withQuota為true時每列另帶quotaState與quota: quotaState為'ok'(已查到, quota為{ ok, windows: [{ label, usedPercent, resetAt, scope }], error })、'expired'(access token已過期或將於60秒內過期, 不查, quota為null)、'error'(查詢失敗, quota為{ ok: false, windows: [], error: 錯誤類別 })
  */
 async function listClaude(opt) {
+    let rd = getOptReader('w-manage-ai listClaude', opt)
+    let withQuota = rd('withQuota', false, (v) => typeof v === 'boolean', 'a boolean', 'false')
+    let funGetQuota = rd('funGetQuota', getQuotaClaude, isfun, 'a function', 'getQuotaClaude')
     let p = getClaudePaths(opt)
     let live = await readLive(p)
     let liveInfo = live.cred ? getCredInfo(live.cred.json) : null
     let slots = await readAllSlots(p.slotsRoot)
     let now = Date.now()
-    return slots.map((s) => ({
-        email: s.email,
-        active: liveInfo ? sameAccount(liveInfo, live.oauthAccount, s) : false,
-        subscriptionType: s.info.subscriptionType,
-        accessTokenExpiresInMin: s.info.expiresAt ? Math.round((s.info.expiresAt - now) / 60000) : null,
-        refreshTokenExpiresInDays: s.info.refreshTokenExpiresAt ? Math.round((s.info.refreshTokenExpiresAt - now) / 864000) / 100 : null,
-        source: s.meta.source || '',
-        savedAt: s.meta.savedAt || '',
-    }))
+    let rows = slots.map((s) => {
+        let active = liveInfo ? sameAccount(liveInfo, live.oauthAccount, s) : false
+        let loginOk = !s.info.refreshTokenExpiresAt || s.info.refreshTokenExpiresAt > now
+        return {
+            email: s.email,
+            active,
+            switchable: !active && s.info.valid && loginOk,
+            subscriptionType: s.info.subscriptionType,
+            accessTokenExpiresInMin: s.info.expiresAt ? Math.round((s.info.expiresAt - now) / 60000) : null,
+            refreshTokenExpiresInDays: s.info.refreshTokenExpiresAt ? Math.round((s.info.refreshTokenExpiresAt - now) / 864000) / 100 : null,
+            source: s.meta.source || '',
+            savedAt: s.meta.savedAt || '',
+        }
+    })
+    if (withQuota) {
+        for (let i = 0; i < rows.length; i++) {
+            let row = rows[i]
+            let s = slots[i]
+            if (!s.info.valid) {
+                row.quota = { ok: false, windows: [], error: 'invalid-credentials' }
+                row.quotaState = 'error'
+                continue
+            }
+            let expiresAt = row.active && liveInfo ? liveInfo.expiresAt : s.info.expiresAt
+            if (!(expiresAt && expiresAt > now + 60000)) {
+                row.quota = null
+                row.quotaState = 'expired'
+                continue
+            }
+            let q = await getQuota(funGetQuota, row.email, row.active ? (p.relocated ? { configDir: p.configDir } : {}) : { configDir: slotDirOf(p.slotsRoot, row.email) })
+            if (q.ok) {
+                row.quota = { ok: true, windows: pickWindows(q), error: '' }
+                row.quotaState = 'ok'
+            }
+            else {
+                row.quota = { ok: false, windows: [], error: isestr(q.errorType) ? q.errorType : 'unknown' }
+                row.quotaState = 'error'
+            }
+        }
+    }
+    return rows
 }
 
 
@@ -309,4 +352,4 @@ async function switchClaude(email, opt) {
 }
 
 
-export { loginClaude, captureClaude, listClaude, getActiveClaude, switchClaude }
+export { loginClaude, captureClaude, listClaude, getActiveClaude, switchClaude, readAllSlots }

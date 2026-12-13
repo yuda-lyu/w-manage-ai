@@ -1,0 +1,236 @@
+import WManageAi from './WManageAi.mjs'
+import { isEmail } from './claudeStore.mjs'
+import { MIN_ACCOUNTS } from './claudeMulti.mjs'
+import { EXIT, fmtTime, makeEmit, parseFlags, toNum, toInt, singleHelp } from './cliCommon.mjs'
+
+
+let { rotateClaude, startRotateClaude, getWatchClaude, stopWatchClaude } = WManageAi
+
+
+let usage = '用法: node claudeRotate.mjs [--emails a@x.com,b@x.com] [--threshold 99.5] [--interval 1 [--until-switched]] [--log 檔] | --status | --stop'
+
+
+/**
+ * 解析claudeRotate.mjs之命令列參數(不認得、缺值、重複、組合不當者拋錯)
+ *
+ * @param {Array} args 輸入參數陣列
+ * @returns {Object} 回傳{ mode, emails, threshold, interval, untilSwitched, log }, mode為'once'、'watch'、'status'或'stop', emails未給為null, interval單位為分鐘(未給為0)
+ */
+function parseRotateArgs(args) {
+    let o = parseFlags(args, { values: ['--emails', '--threshold', '--interval', '--log'], flags: ['--until-switched', '--status', '--stop'] })
+    if (o['--status'] || o['--stop']) {
+        if (o['--status'] && o['--stop']) {
+            throw new Error('--status 與 --stop 不可並用')
+        }
+        if (Object.keys(o).length > 1) {
+            throw new Error(`${o['--status'] ? '--status' : '--stop'} 不可與其他參數並用`)
+        }
+        return { mode: o['--status'] ? 'status' : 'stop', emails: null, threshold: 99.5, interval: 0, untilSwitched: false, log: '' }
+    }
+    let emails = null
+    if (o['--emails'] !== undefined) {
+        emails = o['--emails'].split(',').map((s) => s.trim()).filter((s) => s !== '')
+        if (emails.length === 0) {
+            throw new Error('--emails 須為逗號分隔之email')
+        }
+        for (let e of emails) {
+            if (!isEmail(e)) {
+                throw new Error('--emails 內有不是email之項目')
+            }
+        }
+    }
+    let threshold = o['--threshold'] === undefined ? 99.5 : toNum(o['--threshold'])
+    if (!(threshold > 0 && threshold <= 100)) {
+        throw new Error('--threshold 須為大於0且不超過100之數字')
+    }
+    let interval = 0
+    if (o['--interval'] !== undefined) {
+        interval = toInt(o['--interval'])
+        if (!(interval >= 1 && interval <= 1440)) {
+            throw new Error('--interval 須為1至1440之整數分鐘數')
+        }
+    }
+    if (o['--until-switched'] && interval === 0) {
+        throw new Error('--until-switched 須配 --interval')
+    }
+    return { mode: interval > 0 ? 'watch' : 'once', emails, threshold, interval, untilSwitched: o['--until-switched'] === true, log: o['--log'] ?? '' }
+}
+
+
+function toText(r, threshold) {
+    let used = r.usedPercent === null ? '未知' : `${r.usedPercent}%`
+    let cs = r.candidates.map((c) => {
+        let s = { 'ok': '可用', 'blocked': '已達門檻', 'unknown': '額度未知', 'login-expired': '登入已過期' }[c.state]
+        return `${c.email}:${s}${c.usedPercent === undefined ? '' : ` ${c.usedPercent}%`}${c.until ? ` 至${c.until}` : ''}`
+    }).join('; ')
+    let t = {
+        'keep': `未達門檻, 續用 ${r.from}(${used} / ${threshold}%)`,
+        'switched': `已切換: ${r.from}(${used}) -> ${r.to}${r.reason ? '(其額度未知, 下次檢查時確認)' : ''}`,
+        'single': `帳號不足, 不動作: ${r.reason}`,
+        'not-in-list': `使用中帳號 ${r.from || '(無)'} 不在清單內, 不動作`,
+        'quota-error': `查不到 ${r.from} 之額度, 不動作: ${r.reason}`,
+        'exhausted': `${r.from} 已達門檻(${used}), 但清單內已無可用帳號`,
+        'changed': `判斷期間使用中帳號已被他方切換, 不動作`,
+        'busy': `另一個輪換正在執行, 本次略過`,
+        'error': `執行失敗: ${r.reason}${Array.isArray(r.missing) && r.missing.length > 0 ? `(未收錄: ${r.missing.join(', ')})` : ''}`,
+    }[r.action]
+    return `${t}${cs ? ` [${cs}]` : ''}${r.warnings.map((w) => `\n  注意: ${w}`).join('')}`
+}
+
+
+let errText = (err) => `執行失敗: ${err.message}${Array.isArray(err.missing) ? `(未收錄: ${err.missing.join(', ')})` : ''}`
+
+
+let stopText = {
+    'switched': '已切換至額度可用之帳號, 監看結束(until-switched)',
+    'manual': '手動停止',
+    'requested': '收到停止請求',
+    'superseded': '登錄被他方接手',
+}
+
+
+function watcherLines(w) {
+    return [
+        `pid: ${w.pid}`,
+        `模式: ${w.mode}`,
+        `起始: ${fmtTime(w.startedAt)}`,
+        `心跳: ${fmtTime(w.heartbeatAt)}`,
+        `間隔: ${w.intervalMs / 60000}分鐘, 門檻: ${w.threshold}%`,
+        `log: ${w.log === '' ? '(無)' : w.log}`,
+    ]
+}
+
+
+/**
+ * 執行claudeRotate.mjs(可注入, 供測試); 回傳離開碼
+ *
+ * @param {Array} args 輸入命令列參數
+ * @param {Object} [env={}] 輸入執行環境: opt為轉傳各函數之設定(slotsRoot、configDir、globalConfigPath、funGetQuota), extra為另轉傳startRotateClaude之設定, out為輸出函數, now為取現在時間之函數, onStart為常駐啟動後以控制代碼呼叫之函數, handleSignals為是否接收SIGINT與SIGTERM並正常停止
+ * @returns {Promise} 回傳Promise, resolve為離開碼: 0=正常(未達門檻、已切換、不在清單、另一個輪換執行中、已有監看者、監看正常結束); 1=執行失敗、查不到額度、停止請求逾時; 2=參數錯誤; 3=清單內已無可用帳號; 4=本機帳號不足2個
+ */
+async function runRotateCli(args, env = {}) {
+    let opt = env.opt ?? {}
+    let out = env.out ?? ((s) => console.log(s))
+    let cfg = null
+    try {
+        cfg = parseRotateArgs(args)
+    }
+    catch (err) {
+        let printErr = env.err ?? ((s) => console.error(s))
+        printErr(`${err.message}\n${usage}`)
+        return EXIT.usage
+    }
+    let emit = makeEmit({ out, logPath: cfg.log, now: env.now })
+    //helpSingle, 帳號不足之說明; 數字取輪換判定所用之帳號數(r.accounts), 不另取槽位數(清單過短時槽位可能足夠)
+    let helpSingle = (r) => {
+        if (cfg.emails !== null) {
+            emit(`輪換清單(--emails)只有 ${r.accounts} 個帳號, 至少需要 ${MIN_ACCOUNTS} 個; 請給至少 ${MIN_ACCOUNTS} 個帳號, 或省略 --emails 取全部槽位`)
+            return
+        }
+        for (let line of singleHelp(r.accounts)) {
+            emit(line)
+        }
+    }
+
+    if (cfg.mode === 'status') {
+        try {
+            let w = await getWatchClaude(opt)
+            emit(w === null ? '無(本機沒有存活之監看者)' : `監看者執行中:\n  ${watcherLines(w).join('\n  ')}`)
+            return EXIT.ok
+        }
+        catch (err) {
+            emit(errText(err))
+            return EXIT.fail
+        }
+    }
+
+    if (cfg.mode === 'stop') {
+        try {
+            let r = await stopWatchClaude({ ...opt, ...(env.stopOpt ?? {}) })
+            let t = {
+                'none': '無存活之監看者, 不需停止',
+                'stopped': `監看者(pid ${r.watcher && r.watcher.pid})已停止並移除登錄`,
+                'gone': `監看者(pid ${r.watcher && r.watcher.pid})之行程已不存在`,
+                'timeout': `停止請求逾時, 監看者(pid ${r.watcher && r.watcher.pid})尚未結束(請求已撤回)`,
+            }[r.state]
+            emit(t)
+            return r.ok ? EXIT.ok : EXIT.fail
+        }
+        catch (err) {
+            emit(errText(err))
+            return EXIT.fail
+        }
+    }
+
+    if (cfg.mode === 'once') {
+        try {
+            let r = await rotateClaude({ ...opt, emails: cfg.emails, threshold: cfg.threshold })
+            emit(toText(r, cfg.threshold))
+            if (r.action === 'single') {
+                helpSingle(r)
+            }
+            return { 'quota-error': EXIT.fail, 'exhausted': EXIT.exhausted, 'single': EXIT.single }[r.action] ?? EXIT.ok
+        }
+        catch (err) {
+            emit(errText(err))
+            return EXIT.fail
+        }
+    }
+
+    //常駐: 一律singleton(已有監看者即印其資訊並離開, 不另起)
+    let handle = null
+    let single = false
+    let first = true
+    try {
+        handle = startRotateClaude({
+            ...opt,
+            emails: cfg.emails,
+            threshold: cfg.threshold,
+            intervalMs: cfg.interval * 60000,
+            stopAfterSwitch: cfg.untilSwitched,
+            singleton: true,
+            logPath: cfg.log,
+            ...(env.extra ?? {}),
+            onResult: (r) => {
+                emit(toText(r, cfg.threshold))
+                if (first) {
+                    first = false
+                    if (r.action === 'single') {
+                        //本機帳號不足: 說明後結束(開機排程之心跳會於備妥帳號後重新拉起)
+                        single = true
+                        helpSingle(r)
+                        handle.stop()
+                    }
+                }
+            },
+        })
+    }
+    catch (err) {
+        if (err.watcher) {
+            emit(`已有監看者在執行, 不另起:\n  ${watcherLines(err.watcher).join('\n  ')}`)
+            return EXIT.ok
+        }
+        emit(errText(err))
+        return EXIT.fail
+    }
+    emit(`開始常駐, 每${cfg.interval}分鐘檢查一次, 門檻${cfg.threshold}%, 模式${cfg.untilSwitched ? 'until-switched(切換後結束)' : 'forever'}, 清單: ${cfg.emails === null ? '全部槽位' : cfg.emails.join(', ')}`)
+    if (env.onStart) {
+        env.onStart(handle)
+    }
+    if (env.handleSignals) {
+        for (let sig of ['SIGINT', 'SIGTERM']) {
+            process.once(sig, () => {
+                handle.stop()
+            })
+        }
+    }
+    let d = await handle.done
+    emit(`監看已停止: ${single ? '本機帳號不足, 備妥後再啟動' : (stopText[d.reason] ?? d.reason)}`)
+    if (single) {
+        return EXIT.single
+    }
+    return d.reason === 'superseded' ? EXIT.fail : EXIT.ok
+}
+
+
+export { parseRotateArgs, runRotateCli }

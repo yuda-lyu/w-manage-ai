@@ -289,4 +289,115 @@ describe('unit-startRotateClaude', function() {
         assert.strict.equal(e.action, 'switched')
     })
 
+    //R6: done於計時器停止後resolve為{ reason, n }, 手動停止之reason為manual
+    it('done resolves with reason manual and the number of started checks after stop()', async function() {
+        let rec = recorder()
+        let h = start({ emails: names(['a', 'b']), funGetQuota: quota({ a: [win(10)] }), intervalMs: 60000, onTrace: rec.onTrace })
+        await h.stop()
+        assert.strict.deepEqual(await h.done, { reason: 'manual', n: 0 })
+        assert.strict.deepEqual(rec.events.map((x) => x.type), ['start', 'stop'])
+        assert.strict.equal(rec.events[1].reason, 'manual')
+
+        let rec2 = recorder()
+        let h2 = start({ emails: names(['a', 'b']), funGetQuota: quota({ a: [win(10)] }), intervalMs: 60000, onTrace: rec2.onTrace })
+        await rec2.waitFor((x) => x.type === 'wait' && x.n === 1, 'wait 1')
+        await h2.stop()
+        assert.strict.deepEqual(await h2.done, { reason: 'manual', n: 1 })
+    })
+
+    //R6: stopAfterSwitch, 切換成功且目標額度已知未達門檻即停止
+    it('stopAfterSwitch: a switch to a target with known quota stops the timer at once (reason switched)', async function() {
+        let rec = recorder()
+        let h = start({ emails: names(['a', 'b']), funGetQuota: quota({ a: [win(100)], b: [win(10)] }), intervalMs: 20, stopAfterSwitch: true, onTrace: rec.onTrace })
+        assert.strict.deepEqual(await h.done, { reason: 'switched', n: 1 })
+        assert.strict.deepEqual(rec.events.map((x) => x.type), ['start', 'check', 'result', 'stop'])
+        assert.strict.equal(rec.events[3].reason, 'switched')
+        assert.strict.equal(liveUuid(), 'uuid-b')
+        //停止後不再檢查: 否定斷言以遠大於間隔(20ms)之觀察窗
+        let n = calls.length
+        await new Promise((resolve) => realSetTimeout(resolve, 150))
+        assert.strict.equal(calls.length, n)
+    })
+
+    it('stopAfterSwitch: a switch to a target with unknown quota keeps running; the next keep on the new active account stops', async function() {
+        let rec = recorder()
+        let table = { a: [win(100)], b: (email) => ({ ok: false, email, errorType: 'network' }) }
+        let h = start({ emails: names(['a', 'b']), funGetQuota: quota(table), intervalMs: 20, stopAfterSwitch: true, onTrace: rec.onTrace })
+        let e1 = await rec.waitFor((x) => x.type === 'result' && x.n === 1, 'result 1')
+        assert.strict.equal(e1.action, 'switched')
+        assert.strict.equal(e1.to, 'b@x.com')
+        assert.strict.equal(e1.reason, 'target quota unknown, will be checked next time')
+        await rec.waitFor((x) => x.type === 'wait' && x.n === 1, 'wait 1')
+        assert.ok(!rec.events.some((x) => x.type === 'stop'), 'must not stop on an unknown target')
+        table.b = [win(10)]
+        let d = await h.done
+        assert.strict.equal(d.reason, 'switched')
+        assert.ok(d.n >= 2)
+        let results = rec.events.filter((x) => x.type === 'result')
+        assert.strict.equal(results.at(-1).action, 'keep')
+        assert.strict.equal(results.at(-1).from, 'b@x.com')
+        assert.strict.equal(rec.events.at(-1).type, 'stop')
+    })
+
+    it('stopAfterSwitch: exhausted and keep do not stop (nothing was switched)', async function() {
+        let rec = recorder()
+        let h = start({ emails: names(['a', 'b']), funGetQuota: quota({ a: [win(100)], b: [win(100)] }), intervalMs: 1, stopAfterSwitch: true, onTrace: rec.onTrace })
+        await rec.waitFor((x) => x.type === 'result' && x.n === 3, 'result 3')
+        let rs = rec.events.filter((x) => x.type === 'result')
+        assert.ok(rs.length >= 3 && rs.every((x) => x.action === 'exhausted'), JSON.stringify(rs.map((x) => x.action)))
+        assert.ok(!rec.events.some((x) => x.type === 'stop'))
+        await h.stop()
+        assert.strict.equal((await h.done).reason, 'manual')
+
+        let rec2 = recorder()
+        let h2 = start({ emails: names(['a', 'b']), funGetQuota: quota({ a: [win(10)] }), intervalMs: 1, stopAfterSwitch: true, onTrace: rec2.onTrace })
+        await rec2.waitFor((x) => x.type === 'result' && x.n === 3, 'result 3')
+        assert.ok(rec2.events.filter((x) => x.type === 'result').every((x) => x.action === 'keep'))
+        assert.ok(!rec2.events.some((x) => x.type === 'stop'))
+        await h2.stop()
+    })
+
+    it('a non-boolean stopAfterSwitch is treated as not given (keeps running after a switch)', async function() {
+        for (let v of ['yes', 1, 'true']) {
+            let rec = recorder()
+            let h = start({ emails: names(['a', 'b']), funGetQuota: quota({ a: [win(100)], b: [win(10)] }), intervalMs: 60000, stopAfterSwitch: v, onTrace: rec.onTrace })
+            await rec.waitFor((x) => x.type === 'wait' && x.n === 1, `wait 1 (${v})`)
+            assert.ok(!rec.events.some((x) => x.type === 'stop'), String(v))
+            await h.stop()
+            putLive('a')
+            fs.rmSync(path.join(opt.slotsRoot, '_rotate.json'), { force: true })
+        }
+    })
+
+    //R6: emails可省略, 取全部槽位並每次檢查重讀
+    it('omitted emails: every check rereads the slots (start event accounts is null), a slot added later is used', async function() {
+        let rec = recorder()
+        let table = { a: [win(100)], b: [win(100)], c: [win(5)] }
+        let h = start({ funGetQuota: quota(table), intervalMs: 20, onTrace: rec.onTrace })
+        let e1 = await rec.waitFor((x) => x.type === 'result' && x.n === 1, 'result 1')
+        assert.strict.deepEqual({ ...rec.events[0] }, { type: 'start', intervalMs: 20, accounts: null })
+        assert.strict.equal(e1.action, 'exhausted')
+        putSlot('c')
+        let e2 = await rec.waitFor((x) => x.type === 'result' && x.action === 'switched', 'switched')
+        assert.strict.equal(e2.to, 'c@x.com')
+        assert.strict.equal(liveUuid(), 'uuid-c')
+        await h.stop()
+    })
+
+    //R6: 帳號不足2個, 結果為single, 計時器照常運轉(之後登入第2個帳號即生效)
+    it('fewer than 2 accounts: the check reports single and the timer goes on until a second account is logged in', async function() {
+        fs.rmSync(path.join(opt.slotsRoot, 'b@x.com'), { recursive: true })
+        let rec = recorder()
+        let table = { a: [win(100)], b: [win(0)] }
+        let h = start({ funGetQuota: quota(table), intervalMs: 20, onTrace: rec.onTrace })
+        let e1 = await rec.waitFor((x) => x.type === 'result' && x.n === 1, 'result 1')
+        assert.strict.equal(e1.action, 'single')
+        assert.strict.equal(e1.reason, 'only 1 account in the list, at least 2 required')
+        assert.strict.deepEqual(calls, [])
+        putSlot('b')
+        let e2 = await rec.waitFor((x) => x.type === 'result' && x.action === 'switched', 'switched')
+        assert.strict.equal(e2.to, 'b@x.com')
+        await h.stop()
+    })
+
 })

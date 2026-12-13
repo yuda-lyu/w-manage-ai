@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    
+    <meta charset="utf-8">
+    <title>cliList.mjs - Documentation</title>
+    
+    
+    <script src="scripts/prettify/prettify.js"></script>
+    <script src="scripts/prettify/lang-css.js"></script>
+    <!--[if lt IE 9]>
+      <script src="//html5shiv.googlecode.com/svn/trunk/html5.js"></script>
+    <![endif]-->
+    <link type="text/css" rel="stylesheet" href="styles/prettify.css">
+    <link type="text/css" rel="stylesheet" href="styles/jsdoc.css">
+    <script src="scripts/nav.js" defer></script>
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body>
+
+<input type="checkbox" id="nav-trigger" class="nav-trigger" />
+<label for="nav-trigger" class="navicon-button x">
+  <div class="navicon"></div>
+</label>
+
+<label for="nav-trigger" class="overlay"></label>
+
+<nav >
+    
+    
+    <h2><a href="index.html">Home</a></h2><h3>Namespaces</h3><ul><li><a href="WManageAi.html">WManageAi</a></li></ul><h3>Global</h3><ul><li><a href="global.html#acquireDirLock">acquireDirLock</a></li><li><a href="global.html#buildWatchTaskXml">buildWatchTaskXml</a></li><li><a href="global.html#captureClaude">captureClaude</a></li><li><a href="global.html#getActiveClaude">getActiveClaude</a></li><li><a href="global.html#getClaudePaths">getClaudePaths</a></li><li><a href="global.html#getCredInfo">getCredInfo</a></li><li><a href="global.html#getWatchClaude">getWatchClaude</a></li><li><a href="global.html#listClaude">listClaude</a></li><li><a href="global.html#listSlotDirs">listSlotDirs</a></li><li><a href="global.html#loginClaude">loginClaude</a></li><li><a href="global.html#normEmail">normEmail</a></li><li><a href="global.html#parseAutostartArgs">parseAutostartArgs</a></li><li><a href="global.html#parseRotateArgs">parseRotateArgs</a></li><li><a href="global.html#readJsonFile">readJsonFile</a></li><li><a href="global.html#readSlot">readSlot</a></li><li><a href="global.html#registerWatch">registerWatch</a></li><li><a href="global.html#resolveClaudeExe">resolveClaudeExe</a></li><li><a href="global.html#rotateClaude">rotateClaude</a></li><li><a href="global.html#runAutostartCli">runAutostartCli</a></li><li><a href="global.html#runListCli">runListCli</a></li><li><a href="global.html#runRotateCli">runRotateCli</a></li><li><a href="global.html#runSwitchCli">runSwitchCli</a></li><li><a href="global.html#startRotateClaude">startRotateClaude</a></li><li><a href="global.html#stopWatchClaude">stopWatchClaude</a></li><li><a href="global.html#stringifyLike">stringifyLike</a></li><li><a href="global.html#switchClaude">switchClaude</a></li><li><a href="global.html#withDirLocks">withDirLocks</a></li><li><a href="global.html#writeSlot">writeSlot</a></li><li><a href="global.html#writeTextAtomic">writeTextAtomic</a></li></ul>
+    
+</nav>
+
+<div id="main">
+    
+    <h1 class="page-title">cliList.mjs</h1>
+    
+
+    
+
+
+
+    
+    <section>
+        <article>
+            <pre class="prettyprint source linenums"><code>import WManageAi from './WManageAi.mjs'
+import { isSingle } from './claudeMulti.mjs'
+import { EXIT, fmtTime, parseFlags, singleHelp } from './cliCommon.mjs'
+
+
+let { listClaude } = WManageAi
+
+
+let usage = '用法: node claudeList.mjs [--quota]'
+
+
+function quotaLines(r) {
+    if (r.quotaState === 'expired') {
+        return ['    額度: access token 已過期或即將過期, 不查(使用時由Claude Code自行刷新)']
+    }
+    if (r.quotaState === 'error') {
+        return [`    額度: 查詢失敗(${r.quota.error})`]
+    }
+    if (r.quota.windows.length === 0) {
+        return ['    額度: 無視窗資料']
+    }
+    //額度來源之label可能已帶範圍字樣(如7天(Fable)), 已以該範圍結尾者不再重複
+    let nameOf = (w) => `${w.label || '?'}${w.scope &amp;&amp; !w.label.endsWith(`(${w.scope})`) ? `(${w.scope})` : ''}`
+    return r.quota.windows.map((w) => `    額度 ${nameOf(w)}: ${w.usedPercent === null ? '?' : `${w.usedPercent}%`}  重置: ${w.resetAt ? fmtTime(w.resetAt) : '?'}(UTC+8)`)
+}
+
+
+/**
+ * 執行claudeList.mjs(可注入, 供測試); 回傳離開碼
+ *
+ * @param {Array} args 輸入命令列參數, 可給--quota
+ * @param {Object} [env={}] 輸入執行環境: opt為轉傳listClaude之設定, out與err為輸出函數
+ * @returns {Promise} 回傳Promise, resolve為離開碼: 0=已列出(槽位不足2個者另印說明); 1=列出失敗; 2=參數錯誤
+ */
+async function runListCli(args, env = {}) {
+    let out = env.out ?? ((s) => console.log(s))
+    let err = env.err ?? ((s) => console.error(s))
+    let o = null
+    try {
+        o = parseFlags(args, { flags: ['--quota'] })
+    }
+    catch (e) {
+        err(`${e.message}\n${usage}`)
+        return EXIT.usage
+    }
+    try {
+        let rs = await listClaude({ ...(env.opt ?? {}), withQuota: o['--quota'] === true })
+        if (rs.length === 0) {
+            out('尚無槽位, 請先執行 node claudeLogin.mjs 或 node claudeCapture.mjs')
+        }
+        for (let r of rs) {
+            let at = r.accessTokenExpiresInMin === null ? '?' : (r.accessTokenExpiresInMin > 0 ? `${r.accessTokenExpiresInMin}分後過期` : '已過期(使用時由Claude Code自行刷新)')
+            let rt = r.refreshTokenExpiresInDays === null ? '?' : `${r.refreshTokenExpiresInDays}天`
+            out(`${r.active ? '*' : ' '} ${r.email}  ${r.switchable ? '[可切換]' : '[不可切換]'}  方案:${r.subscriptionType || '?'}  access token:${at}  登入剩:${rt}  來源:${r.source}  存於:${r.savedAt}`)
+            if (o['--quota']) {
+                for (let line of quotaLines(r)) {
+                    out(line)
+                }
+            }
+        }
+        out('(* 為目前使用中; 可切換 = 非使用中、憑證有效且登入未過期)')
+        if (isSingle(rs.length)) {
+            for (let line of singleHelp(rs.length)) {
+                out(line)
+            }
+        }
+        return EXIT.ok
+    }
+    catch (e) {
+        err(`列出失敗: ${e.message}`)
+        return EXIT.fail
+    }
+}
+
+
+export { runListCli }
+</code></pre>
+        </article>
+    </section>
+
+
+
+
+    
+    
+</div>
+
+<br class="clear">
+
+<footer>
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 13 2026 20:37:30 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+</footer>
+
+<script>prettyPrint();</script>
+<script src="scripts/polyfill.js"></script>
+<script src="scripts/linenumber.js"></script>
+
+
+
+</body>
+</html>

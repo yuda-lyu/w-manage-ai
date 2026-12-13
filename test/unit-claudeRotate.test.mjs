@@ -3,6 +3,7 @@ import os from 'os'
 import path from 'path'
 import assert from 'assert'
 import WManageAi from '../src/WManageAi.mjs'
+import { getBlocked } from '../src/claudeQuota.mjs'
 
 
 let { rotateClaude, switchClaude } = WManageAi
@@ -66,7 +67,7 @@ describe('unit-claudeRotate', function() {
         fs.rmSync(root, { recursive: true, force: true })
     })
 
-    it('keeps the active account below the threshold (default 100) and asks only for its quota', async function() {
+    it('keeps the active account below the threshold (default 99.5) and asks only for its quota', async function() {
         let r = await run(['a', 'b'], { a: [win(99)] })
         assert.strict.equal(r.action, 'keep')
         assert.strict.equal(r.usedPercent, 99)
@@ -179,17 +180,30 @@ describe('unit-claudeRotate', function() {
         assert.strict.equal(liveUuid(), 'uuid-c')
     })
 
-    it('a second rotation running at the same time is refused as busy', async function() {
+    it('a second rotation running at the same time is refused as busy, at once (no waiting for the lock)', async function() {
         let inner = null
+        let innerMs = -1
         let r = await run(['a', 'b'], {
             a: async (email) => {
+                let t0 = Date.now()
                 inner = await run(['a', 'b'], { a: [win(100)], b: [win(0)] })
+                innerMs = Date.now() - t0
                 return { ok: true, email, windows: [win(0)] }
             },
         })
         assert.strict.equal(inner.action, 'busy')
+        //預設之重試(10次、每次等1至2秒)會使回覆晚10秒以上: 常駐監看每輪之檢查不得因另一個輪換而卡住
+        assert.ok(innerMs >= 0 && innerMs < 500, `the busy answer took ${innerMs} ms`)
         assert.strict.equal(r.action, 'keep')
         assert.strict.equal(liveUuid(), 'uuid-a')
+    })
+
+    it('getBlocked counts numeric windows only (a string, a null or a non-object window is ignored) and scoped windows only when asked', function() {
+        let ws = [null, 'x', 7, { usedPercent: '100', scope: '' }, { usedPercent: 100, scope: '' }, { usedPercent: 100, scope: 'Fable' }, { usedPercent: 99.4, scope: '' }]
+        assert.strict.deepEqual(getBlocked({ windows: ws }, 99.5, false), [{ usedPercent: 100, scope: '' }])
+        assert.strict.deepEqual(getBlocked({ windows: ws }, 99.5, true), [{ usedPercent: 100, scope: '' }, { usedPercent: 100, scope: 'Fable' }])
+        assert.strict.deepEqual(getBlocked({ windows: ws }, 99.4, false).map((w) => w.usedPercent), [100, 99.4], 'at exactly the threshold is blocked')
+        assert.strict.deepEqual(getBlocked({}, 50, true), [])
     })
 
     it('a corrupted ledger is treated as empty', async function() {
@@ -203,7 +217,8 @@ describe('unit-claudeRotate', function() {
             [{ emails: [] }, 'invalid opt.emails: must be a non-empty array of email addresses'],
             [{ emails: 'a@x.com' }, 'invalid opt.emails: must be a non-empty array of email addresses'],
             [{ emails: ['a@x.com', 'secret-bad'] }, 'invalid opt.emails[1]: must be an email address'],
-            [{ emails: null }, 'invalid opt.emails: must be a non-empty array of email addresses'],
+            [{ emails: {} }, 'invalid opt.emails: must be a non-empty array of email addresses'],
+            [{ emails: 0 }, 'invalid opt.emails: must be a non-empty array of email addresses'],
             [{ threshold: 0 }, 'invalid opt.threshold: must be a number greater than 0 and at most 100'],
             [{ threshold: 101 }, 'invalid opt.threshold: must be a number greater than 0 and at most 100'],
             [{ threshold: 'x80' }, 'invalid opt.threshold: must be a number greater than 0 and at most 100'],
@@ -216,7 +231,8 @@ describe('unit-claudeRotate', function() {
         for (let [o, msg] of cases) {
             await assert.rejects(run(['a', 'b'], { a: [win(0)] }, o), (err) => err.message === msg, JSON.stringify(o))
         }
-        for (let bad of [undefined, null, [], 'x', new Map()]) {
+        //opt本身非物件仍拒收(undefined、null視為未給任何選項, 因emails可省略而合法, 但會讀本機真實槽位, 於此不呼叫, 由unit-cliClaude以假家目錄之子行程涵蓋)
+        for (let bad of [[], 'x', new Map(), 0, true]) {
             await assert.rejects(rotateClaude(bad), /invalid opt/)
         }
         assert.strict.deepEqual(calls, [])
@@ -247,6 +263,79 @@ describe('unit-claudeRotate', function() {
         let r = await run(['a', 'b'], { a: [win(100)], b: [win(0)] })
         let t = JSON.stringify(r) + fs.readFileSync(path.join(opt.slotsRoot, '_rotate.json'), 'utf8')
         assert.ok(!/fake-(at|rt)/.test(t))
+    })
+
+    //R6: 門檻預設99.5(額度端點之精確值為小數一位, 真到100時進行中之請求已會被拒)
+    it('the default threshold is 99.5: 99.4 keeps, 99.5 switches, and an explicit 100 keeps at 99.9', async function() {
+        assert.strict.equal((await run(['a', 'b'], { a: [win(99.4)], b: [win(0)] })).action, 'keep')
+        let r = await run(['a', 'b'], { a: [win(99.5)], b: [win(0)] })
+        assert.strict.equal(r.action, 'switched')
+        assert.strict.equal(r.usedPercent, 99.5)
+        putLive('a')
+        assert.strict.equal((await run(['a', 'b'], { a: [win(99.9)], b: [win(0)] }, { threshold: 100 })).action, 'keep')
+    })
+
+    //R6: opt.emails可不給(undefined、null), 取全部槽位(順序同listClaude)
+    it('omitted emails (undefined or null) takes all slots in listClaude order', async function() {
+        for (let o of [{}, { emails: null }, { emails: undefined }]) {
+            putLive('a')
+            calls = []
+            let r = await rotateClaude({ ...opt, funGetQuota: quota({ a: [win(100)], b: [win(100)], c: [win(5)] }), ...o })
+            assert.strict.equal(r.action, 'switched', JSON.stringify(o))
+            assert.strict.equal(r.to, 'c@x.com')
+            assert.strict.deepEqual(r.candidates.map((c) => c.email), ['b@x.com', 'c@x.com'])
+            fs.rmSync(path.join(opt.slotsRoot, '_rotate.json'), { force: true })
+        }
+    })
+
+    it('with omitted emails every check rereads the slots: an account logged in later is included', async function() {
+        fs.rmSync(path.join(opt.slotsRoot, 'c@x.com'), { recursive: true })
+        let m = { a: [win(100)], b: [win(100)], c: [win(0)] }
+        let r1 = await rotateClaude({ ...opt, funGetQuota: quota(m) })
+        assert.strict.equal(r1.action, 'exhausted')
+        putSlot('c')
+        let r2 = await rotateClaude({ ...opt, funGetQuota: quota(m) })
+        assert.strict.equal(r2.action, 'switched')
+        assert.strict.equal(r2.to, 'c@x.com')
+    })
+
+    it('with omitted emails a slot with invalid credentials is not taken', async function() {
+        let d = path.join(opt.slotsRoot, 'c@x.com')
+        fs.writeFileSync(path.join(d, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'only-at' } }))
+        let r = await rotateClaude({ ...opt, funGetQuota: quota({ a: [win(100)], b: [win(100)], c: [win(0)] }) })
+        assert.strict.equal(r.action, 'exhausted')
+        assert.strict.deepEqual(r.candidates.map((c) => c.email), ['b@x.com'])
+    })
+
+    //R6: 有效清單少於2個帳號即不動作(single), 判定只有此一處
+    it('fewer than 2 accounts: action single with a reason naming the count, nothing is queried or changed', async function() {
+        let r1 = await rotateClaude({ ...opt, funGetQuota: quota({ a: [win(100)] }), emails: ['a@x.com'] })
+        assert.strict.equal(r1.action, 'single')
+        assert.strict.equal(r1.accounts, 1)
+        assert.strict.equal(r1.reason, 'only 1 account in the list, at least 2 required')
+        //清單給1個, 即使該槽位不存在亦為single而非缺漏
+        let r2 = await rotateClaude({ ...opt, funGetQuota: quota({}), emails: ['zz@x.com'] })
+        assert.strict.equal(r2.action, 'single')
+        //未給emails: 只剩1個槽位, 以及0個槽位
+        fs.rmSync(path.join(opt.slotsRoot, 'b@x.com'), { recursive: true })
+        fs.rmSync(path.join(opt.slotsRoot, 'c@x.com'), { recursive: true })
+        let r3 = await rotateClaude({ ...opt, funGetQuota: quota({ a: [win(100)] }) })
+        assert.strict.equal(r3.action, 'single')
+        assert.strict.equal(r3.accounts, 1)
+        fs.rmSync(path.join(opt.slotsRoot, 'a@x.com'), { recursive: true })
+        let r4 = await rotateClaude({ ...opt, funGetQuota: quota({ a: [win(100)] }) })
+        assert.strict.equal(r4.action, 'single')
+        assert.strict.equal(r4.accounts, 0)
+        assert.strict.equal(r4.reason, 'only 0 accounts in the list, at least 2 required')
+        assert.strict.deepEqual(calls, [])
+        assert.strict.equal(liveUuid(), 'uuid-a')
+        assert.ok(!fs.existsSync(path.join(opt.slotsRoot, '_rotate.json')))
+    })
+
+    it('two valid accounts are enough to act', async function() {
+        fs.rmSync(path.join(opt.slotsRoot, 'c@x.com'), { recursive: true })
+        let r = await rotateClaude({ ...opt, funGetQuota: quota({ a: [win(100)], b: [win(0)] }) })
+        assert.strict.equal(r.action, 'switched')
     })
 
 })

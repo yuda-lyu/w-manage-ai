@@ -1,6 +1,7 @@
 import { getClaudePaths, resolveClaudeExe } from './claudePaths.mjs'
 import { loginClaude, captureClaude, listClaude, getActiveClaude, switchClaude } from './claudeAccounts.mjs'
 import { rotateClaude, startRotateClaude } from './claudeRotate.mjs'
+import { getWatchClaude, stopWatchClaude } from './claudeWatch.mjs'
 
 
 /**
@@ -18,6 +19,8 @@ let WManageAi = {
     switchClaude,
     rotateClaude,
     startRotateClaude,
+    getWatchClaude,
+    stopWatchClaude,
 }
 
 
