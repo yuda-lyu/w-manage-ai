@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Namespaces</h3><ul><li><a href="WManageAi.html">WManageAi</a></li></ul><h3>Global</h3><ul><li><a href="global.html#acquireDirLock">acquireDirLock</a></li><li><a href="global.html#captureClaude">captureClaude</a></li><li><a href="global.html#getActiveClaude">getActiveClaude</a></li><li><a href="global.html#getClaudePaths">getClaudePaths</a></li><li><a href="global.html#getCredInfo">getCredInfo</a></li><li><a href="global.html#listClaude">listClaude</a></li><li><a href="global.html#listSlotDirs">listSlotDirs</a></li><li><a href="global.html#loginClaude">loginClaude</a></li><li><a href="global.html#normEmail">normEmail</a></li><li><a href="global.html#readJsonFile">readJsonFile</a></li><li><a href="global.html#readSlot">readSlot</a></li><li><a href="global.html#resolveClaudeExe">resolveClaudeExe</a></li><li><a href="global.html#rotateClaude">rotateClaude</a></li><li><a href="global.html#startRotateClaude">startRotateClaude</a></li><li><a href="global.html#stringifyLike">stringifyLike</a></li><li><a href="global.html#switchClaude">switchClaude</a></li><li><a href="global.html#withDirLocks">withDirLocks</a></li><li><a href="global.html#writeSlot">writeSlot</a></li><li><a href="global.html#writeTextAtomic">writeTextAtomic</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Namespaces</h3><ul><li><a href="WManageAi.html">WManageAi</a></li></ul><h3>Global</h3><ul><li><a href="global.html#acquireDirLock">acquireDirLock</a></li><li><a href="global.html#buildWatchTaskXml">buildWatchTaskXml</a></li><li><a href="global.html#captureClaude">captureClaude</a></li><li><a href="global.html#getActiveClaude">getActiveClaude</a></li><li><a href="global.html#getClaudePaths">getClaudePaths</a></li><li><a href="global.html#getCredInfo">getCredInfo</a></li><li><a href="global.html#getWatchClaude">getWatchClaude</a></li><li><a href="global.html#listClaude">listClaude</a></li><li><a href="global.html#listSlotDirs">listSlotDirs</a></li><li><a href="global.html#loginClaude">loginClaude</a></li><li><a href="global.html#normEmail">normEmail</a></li><li><a href="global.html#parseAutostartArgs">parseAutostartArgs</a></li><li><a href="global.html#parseRotateArgs">parseRotateArgs</a></li><li><a href="global.html#readJsonFile">readJsonFile</a></li><li><a href="global.html#readSlot">readSlot</a></li><li><a href="global.html#registerWatch">registerWatch</a></li><li><a href="global.html#resolveClaudeExe">resolveClaudeExe</a></li><li><a href="global.html#rotateClaude">rotateClaude</a></li><li><a href="global.html#runAutostartCli">runAutostartCli</a></li><li><a href="global.html#runListCli">runListCli</a></li><li><a href="global.html#runRotateCli">runRotateCli</a></li><li><a href="global.html#runSwitchCli">runSwitchCli</a></li><li><a href="global.html#startRotateClaude">startRotateClaude</a></li><li><a href="global.html#stopWatchClaude">stopWatchClaude</a></li><li><a href="global.html#stringifyLike">stringifyLike</a></li><li><a href="global.html#switchClaude">switchClaude</a></li><li><a href="global.html#withDirLocks">withDirLocks</a></li><li><a href="global.html#writeSlot">writeSlot</a></li><li><a href="global.html#writeTextAtomic">writeTextAtomic</a></li></ul>
     
 </nav>
 
@@ -574,6 +574,334 @@
 
     
 
+    <h4 class="name" id="buildWatchTaskXml"><span class="type-signature"></span>buildWatchTaskXml<span class="signature">(o)</span><span class="type-signature"> &rarr; {String}</span></h4>
+
+    
+
+
+
+
+<dl class="details">
+    
+    <dt class="tag-description">Description:</dt>
+    <dd class="tag-description"><ul class="dummy"><li><p>產製常駐監看之工作排程XML(型態B常駐): 開機觸發加每10分鐘之時間觸發作心跳, ExecutionTimeLimit為PT0S, MultipleInstancesPolicy為IgnoreNew, LogonType為S4U(session 0, 無視窗, 註冊須管理員); 動作為以node執行claudeRotate.mjs --interval, 工作目錄為腳本所在資料夾</p></li></ul></dd>
+    
+
+    
+    <dt class="tag-source">Source:</dt>
+    <dd class="tag-source"><ul class="dummy"><li>
+        <a href="claudeAutostart.mjs.html">claudeAutostart.mjs</a>, <a href="claudeAutostart.mjs.html#line31">line 31</a>
+    </li></ul></dd>
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+</dl>
+
+
+
+
+
+
+
+
+
+
+
+
+
+    <h5 class="h5-parameters">Parameters:</h5>
+    
+
+<table class="params">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>o</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Object</span>
+
+
+
+            
+            </td>
+
+            
+
+            
+
+            <td class="description last"><p>輸入設定物件, 皆必給</p>
+                <h6>Properties</h6>
+                
+
+<table class="params">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>nodePath</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">String</span>
+
+
+
+            
+            </td>
+
+            
+
+            
+
+            <td class="description last"><p>輸入node執行檔路徑</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>scriptPath</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">String</span>
+
+
+
+            
+            </td>
+
+            
+
+            
+
+            <td class="description last"><p>輸入claudeRotate.mjs之絕對路徑</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>sid</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">String</span>
+
+
+
+            
+            </td>
+
+            
+
+            
+
+            <td class="description last"><p>輸入執行帳號之SID(S-1-...)</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>threshold</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Number</span>
+
+
+
+            
+            </td>
+
+            
+
+            
+
+            <td class="description last"><p>輸入切換門檻百分比, 大於0且不超過100</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>intervalMin</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Number</span>
+
+
+
+            
+            </td>
+
+            
+
+            
+
+            <td class="description last"><p>輸入檢查間隔分鐘, 1至1440之整數</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>logPath</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">String</span>
+
+
+
+            
+            </td>
+
+            
+
+            
+
+            <td class="description last"><p>輸入log檔路徑</p></td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+            </td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<h5 class="h5-returns">Returns:</h5>
+
+        
+<div class="param-desc">
+    <p>回傳XML字串(宣告為UTF-16, 寫檔須用encodeTaskXml)</p>
+</div>
+
+
+
+<dl class="param-type">
+    <dt>
+        Type
+    </dt>
+    <dd>
+        
+<span class="param-type">String</span>
+
+
+
+    </dd>
+</dl>
+
+    
+
+
+
+        
+            
+
+    
+
     <h4 class="name" id="captureClaude"><span class="type-signature type-signature-async">(async) </span>captureClaude<span class="signature">(opt<span class="signature-attributes">opt</span>)</span><span class="type-signature"> &rarr; {Promise}</span></h4>
 
     
@@ -590,7 +918,7 @@
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="claudeAccounts.mjs.html">claudeAccounts.mjs</a>, <a href="claudeAccounts.mjs.html#line98">line 98</a>
+        <a href="claudeAccounts.mjs.html">claudeAccounts.mjs</a>, <a href="claudeAccounts.mjs.html#line101">line 101</a>
     </li></ul></dd>
     
 
@@ -768,7 +1096,7 @@
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="claudeAccounts.mjs.html">claudeAccounts.mjs</a>, <a href="claudeAccounts.mjs.html#line197">line 197</a>
+        <a href="claudeAccounts.mjs.html">claudeAccounts.mjs</a>, <a href="claudeAccounts.mjs.html#line240">line 240</a>
     </li></ul></dd>
     
 
@@ -1400,7 +1728,7 @@ slotsRoot: opt.slotsRoot &gt; ~/.w-manage-ai/claude</p>
 
     
 
-    <h4 class="name" id="listClaude"><span class="type-signature type-signature-async">(async) </span>listClaude<span class="signature">(opt<span class="signature-attributes">opt</span>)</span><span class="type-signature"> &rarr; {Promise}</span></h4>
+    <h4 class="name" id="getWatchClaude"><span class="type-signature type-signature-async">(async) </span>getWatchClaude<span class="signature">(opt<span class="signature-attributes">opt</span>)</span><span class="type-signature"> &rarr; {Promise}</span></h4>
 
     
 
@@ -1410,13 +1738,14 @@ slotsRoot: opt.slotsRoot &gt; ~/.w-manage-ai/claude</p>
 <dl class="details">
     
     <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>列出全部槽位與目前使用中之帳號(不含任何權杖)</p></li></ul></dd>
+    <dd class="tag-description"><ul class="dummy"><li><p>取得本機現存且存活之監看者登錄(即以singleton啟動之startRotateClaude, 如claudeRotate.mjs --interval)</p>
+<p>存活判定: 登錄之pid存在, 且心跳(heartbeatAt)未逾3倍檢查間隔加60秒; 登錄存在而無法解析時reject(不當成沒有)</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="claudeAccounts.mjs.html">claudeAccounts.mjs</a>, <a href="claudeAccounts.mjs.html#line173">line 173</a>
+        <a href="claudeWatch.mjs.html">claudeWatch.mjs</a>, <a href="claudeWatch.mjs.html#line265">line 265</a>
     </li></ul></dd>
     
 
@@ -1525,7 +1854,7 @@ slotsRoot: opt.slotsRoot &gt; ~/.w-manage-ai/claude</p>
                 </td>
             
 
-            <td class="description last"><p>輸入設定物件, 見getClaudePaths</p></td>
+            <td class="description last"><p>輸入設定物件, 另收getClaudePaths之slotsRoot</p></td>
         </tr>
 
     
@@ -1551,7 +1880,297 @@ slotsRoot: opt.slotsRoot &gt; ~/.w-manage-ai/claude</p>
 
         
 <div class="param-desc">
-    <p>回傳Promise, resolve為[{ email, active, subscriptionType, accessTokenExpiresInMin, refreshTokenExpiresInDays, source, savedAt }]</p>
+    <p>回傳Promise, resolve為{ pid, mode, threshold, intervalMs, startedAt, heartbeatAt, log }(mode為'until-switched'或'forever', 時刻為ISO字串, 不含任何權杖), 無存活之監看者時為null</p>
+</div>
+
+
+
+<dl class="param-type">
+    <dt>
+        Type
+    </dt>
+    <dd>
+        
+<span class="param-type">Promise</span>
+
+
+
+    </dd>
+</dl>
+
+    
+
+
+
+        
+            
+
+    
+
+    <h4 class="name" id="listClaude"><span class="type-signature type-signature-async">(async) </span>listClaude<span class="signature">(opt<span class="signature-attributes">opt</span>)</span><span class="type-signature"> &rarr; {Promise}</span></h4>
+
+    
+
+
+
+
+<dl class="details">
+    
+    <dt class="tag-description">Description:</dt>
+    <dd class="tag-description"><ul class="dummy"><li><p>列出全部槽位與目前使用中之帳號(不含任何權杖)</p>
+<p>switchable為可切換: 非使用中、槽位憑證有效, 且登入(refresh token)未過期.
+opt.withQuota為true時另以額度查詢函數唯讀查各帳號之額度(access token剩60秒以上者才查; 使用中帳號用Claude Code之設定資料夾, 其餘用槽位資料夾), 不刷新權杖、不送推論請求.</p></li></ul></dd>
+    
+
+    
+    <dt class="tag-source">Source:</dt>
+    <dd class="tag-source"><ul class="dummy"><li>
+        <a href="claudeAccounts.mjs.html">claudeAccounts.mjs</a>, <a href="claudeAccounts.mjs.html#line181">line 181</a>
+    </li></ul></dd>
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+</dl>
+
+
+
+
+
+
+
+
+
+
+
+
+
+    <h5 class="h5-parameters">Parameters:</h5>
+    
+
+<table class="params">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+        <th>Attributes</th>
+        
+
+        
+        <th>Default</th>
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>opt</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Object</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>{}</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入設定物件, 見getClaudePaths</p>
+                <h6>Properties</h6>
+                
+
+<table class="params">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+        <th>Attributes</th>
+        
+
+        
+        <th>Default</th>
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>withQuota</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Boolean</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>false</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入是否查詢各帳號之額度, 非布林視為未給, 預設false</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>funGetQuota</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">function</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>getQuotaClaude</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入額度查詢函數, 格式同rotateClaude之opt.funGetQuota, 非函數視為未給, 預設getQuotaClaude</p></td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+            </td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<h5 class="h5-returns">Returns:</h5>
+
+        
+<div class="param-desc">
+    <p>回傳Promise, resolve為[{ email, active, switchable, subscriptionType, accessTokenExpiresInMin, refreshTokenExpiresInDays, source, savedAt }]; withQuota為true時每列另帶quotaState與quota: quotaState為'ok'(已查到, quota為{ ok, windows: [{ label, usedPercent, resetAt, scope }], error })、'expired'(access token已過期或將於60秒內過期, 不查, quota為null)、'error'(查詢失敗, quota為{ ok: false, windows: [], error: 錯誤類別 })</p>
 </div>
 
 
@@ -1753,7 +2372,7 @@ slotsRoot: opt.slotsRoot &gt; ~/.w-manage-ai/claude</p>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="claudeAccounts.mjs.html">claudeAccounts.mjs</a>, <a href="claudeAccounts.mjs.html#line33">line 33</a>
+        <a href="claudeAccounts.mjs.html">claudeAccounts.mjs</a>, <a href="claudeAccounts.mjs.html#line36">line 36</a>
     </li></ul></dd>
     
 
@@ -2275,6 +2894,322 @@ slotsRoot: opt.slotsRoot &gt; ~/.w-manage-ai/claude</p>
 
     
 
+    <h4 class="name" id="parseAutostartArgs"><span class="type-signature"></span>parseAutostartArgs<span class="signature">(args)</span><span class="type-signature"> &rarr; {Object}</span></h4>
+
+    
+
+
+
+
+<dl class="details">
+    
+    <dt class="tag-description">Description:</dt>
+    <dd class="tag-description"><ul class="dummy"><li><p>解析claudeAutostart.mjs之命令列參數(須恰給--xml、--status、--remove其中之一; --threshold與--interval只能搭配--xml)</p></li></ul></dd>
+    
+
+    
+    <dt class="tag-source">Source:</dt>
+    <dd class="tag-source"><ul class="dummy"><li>
+        <a href="cliAutostart.mjs.html">cliAutostart.mjs</a>, <a href="cliAutostart.mjs.html#line18">line 18</a>
+    </li></ul></dd>
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+</dl>
+
+
+
+
+
+
+
+
+
+
+
+
+
+    <h5 class="h5-parameters">Parameters:</h5>
+    
+
+<table class="params">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>args</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Array</span>
+
+
+
+            
+            </td>
+
+            
+
+            
+
+            <td class="description last"><p>輸入參數陣列</p></td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<h5 class="h5-returns">Returns:</h5>
+
+        
+<div class="param-desc">
+    <p>回傳{ mode, xml, threshold, interval }, mode為'xml'、'status'或'remove', interval單位為分鐘</p>
+</div>
+
+
+
+<dl class="param-type">
+    <dt>
+        Type
+    </dt>
+    <dd>
+        
+<span class="param-type">Object</span>
+
+
+
+    </dd>
+</dl>
+
+    
+
+
+
+        
+            
+
+    
+
+    <h4 class="name" id="parseRotateArgs"><span class="type-signature"></span>parseRotateArgs<span class="signature">(args)</span><span class="type-signature"> &rarr; {Object}</span></h4>
+
+    
+
+
+
+
+<dl class="details">
+    
+    <dt class="tag-description">Description:</dt>
+    <dd class="tag-description"><ul class="dummy"><li><p>解析claudeRotate.mjs之命令列參數(不認得、缺值、重複、組合不當者拋錯)</p></li></ul></dd>
+    
+
+    
+    <dt class="tag-source">Source:</dt>
+    <dd class="tag-source"><ul class="dummy"><li>
+        <a href="cliRotate.mjs.html">cliRotate.mjs</a>, <a href="cliRotate.mjs.html#line19">line 19</a>
+    </li></ul></dd>
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+</dl>
+
+
+
+
+
+
+
+
+
+
+
+
+
+    <h5 class="h5-parameters">Parameters:</h5>
+    
+
+<table class="params">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>args</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Array</span>
+
+
+
+            
+            </td>
+
+            
+
+            
+
+            <td class="description last"><p>輸入參數陣列</p></td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<h5 class="h5-returns">Returns:</h5>
+
+        
+<div class="param-desc">
+    <p>回傳{ mode, emails, threshold, interval, untilSwitched, log }, mode為'once'、'watch'、'status'或'stop', emails未給為null, interval單位為分鐘(未給為0)</p>
+</div>
+
+
+
+<dl class="param-type">
+    <dt>
+        Type
+    </dt>
+    <dd>
+        
+<span class="param-type">Object</span>
+
+
+
+    </dd>
+</dl>
+
+    
+
+
+
+        
+            
+
+    
+
     <h4 class="name" id="readJsonFile"><span class="type-signature type-signature-async">(async) </span>readJsonFile<span class="signature">(fp, opt<span class="signature-attributes">opt</span>)</span><span class="type-signature"> &rarr; {Promise}</span></h4>
 
     
@@ -2717,6 +3652,256 @@ slotsRoot: opt.slotsRoot &gt; ~/.w-manage-ai/claude</p>
 
     
 
+    <h4 class="name" id="registerWatch"><span class="type-signature"></span>registerWatch<span class="signature">(p, info, o<span class="signature-attributes">opt</span>)</span><span class="type-signature"> &rarr; {Object}</span></h4>
+
+    
+
+
+
+
+<dl class="details">
+    
+    <dt class="tag-description">Description:</dt>
+    <dd class="tag-description"><ul class="dummy"><li><p>登錄為本機唯一之監看者(同步); 已有存活之監看者(pid存活且心跳未逾3倍間隔加60秒)即拋錯並帶watcher, 殘留之登錄(pid不存在或心跳逾時)則接手</p></li></ul></dd>
+    
+
+    
+    <dt class="tag-source">Source:</dt>
+    <dd class="tag-source"><ul class="dummy"><li>
+        <a href="claudeWatch.mjs.html">claudeWatch.mjs</a>, <a href="claudeWatch.mjs.html#line168">line 168</a>
+    </li></ul></dd>
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+</dl>
+
+
+
+
+
+
+
+
+
+
+
+
+
+    <h5 class="h5-parameters">Parameters:</h5>
+    
+
+<table class="params">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+        <th>Attributes</th>
+        
+
+        
+        <th>Default</th>
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>p</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Object</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入getClaudePaths之結果</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>info</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Object</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入{ mode, threshold, intervalMs, log }</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>o</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Object</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>{}</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入內部設定(測試用), guardStaleMs與guardWaitMs</p></td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<h5 class="h5-returns">Returns:</h5>
+
+        
+<div class="param-desc">
+    <p>回傳登錄識別{ pid, startedAt }</p>
+</div>
+
+
+
+<dl class="param-type">
+    <dt>
+        Type
+    </dt>
+    <dd>
+        
+<span class="param-type">Object</span>
+
+
+
+    </dd>
+</dl>
+
+    
+
+
+
+        
+            
+
+    
+
     <h4 class="name" id="resolveClaudeExe"><span class="type-signature"></span>resolveClaudeExe<span class="signature">(opt<span class="signature-attributes">opt</span>)</span><span class="type-signature"> &rarr; {String}</span></h4>
 
     
@@ -2958,7 +4143,7 @@ slotsRoot: opt.slotsRoot &gt; ~/.w-manage-ai/claude</p>
 
     
 
-    <h4 class="name" id="rotateClaude"><span class="type-signature type-signature-async">(async) </span>rotateClaude<span class="signature">(opt)</span><span class="type-signature"> &rarr; {Promise}</span></h4>
+    <h4 class="name" id="rotateClaude"><span class="type-signature type-signature-async">(async) </span>rotateClaude<span class="signature">(opt<span class="signature-attributes">opt</span>)</span><span class="type-signature"> &rarr; {Promise}</span></h4>
 
     
 
@@ -2970,14 +4155,16 @@ slotsRoot: opt.slotsRoot &gt; ~/.w-manage-ai/claude</p>
     <dt class="tag-description">Description:</dt>
     <dd class="tag-description"><ul class="dummy"><li><p>檢查使用中帳號之額度, 達門檻即切換至清單中下一個可用之帳號; 執行一次即返回, 供排程呼叫; 要常駐定時檢查用startRotateClaude</p>
 <p>額度以w-dispatch-ai之getQuotaClaude唯讀查詢, 不刷新權杖、不送推論請求.
+預設門檻99.5%: 額度端點之精確值為小數一位, 真到100%時進行中之請求已會被拒; 換帳號不中斷任務, 提早0.5%換之代價至多0.5%之週額度.
 候選依清單順序自使用中帳號之下一個起算: 先取已知未達門檻者; 皆無時取額度未知者(其access token已過期, 切換後由Claude Code自行刷新, 下一輪再查); 已知達門檻者於其重置時刻前不再查.
+清單內(或未給emails時之全部槽位)不足2個帳號即不動作(action為'single').
 各參數皆決定是否改寫使用中之憑證, 給了而無效即reject, 不改用預設.</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="claudeRotate.mjs.html">claudeRotate.mjs</a>, <a href="claudeRotate.mjs.html#line85">line 85</a>
+        <a href="claudeRotate.mjs.html">claudeRotate.mjs</a>, <a href="claudeRotate.mjs.html#line60">line 60</a>
     </li></ul></dd>
     
 
@@ -3037,7 +4224,11 @@ slotsRoot: opt.slotsRoot &gt; ~/.w-manage-ai/claude</p>
         <th>Type</th>
 
         
+        <th>Attributes</th>
+        
 
+        
+        <th>Default</th>
         
 
         <th class="last">Description</th>
@@ -3063,7 +4254,23 @@ slotsRoot: opt.slotsRoot &gt; ~/.w-manage-ai/claude</p>
             </td>
 
             
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
 
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>{}</code>
+                
+                </td>
             
 
             <td class="description last"><p>輸入設定物件, 另收getClaudePaths之configDir、globalConfigPath、slotsRoot</p>
@@ -3112,6 +4319,8 @@ slotsRoot: opt.slotsRoot &gt; ~/.w-manage-ai/claude</p>
             
                 <td class="attributes">
                 
+                    &lt;optional><br>
+                
 
                 
 
@@ -3125,7 +4334,7 @@ slotsRoot: opt.slotsRoot &gt; ~/.w-manage-ai/claude</p>
                 </td>
             
 
-            <td class="description last"><p>輸入輪換之email陣列(依序, 重複者只取一次), 皆須已登入或收錄為槽位</p></td>
+            <td class="description last"><p>輸入輪換之email陣列(依序, 重複者只取一次), 皆須已登入或收錄為槽位; 未給(undefined、null)時取全部槽位(順序同listClaude, 憑證無效者不取), 每次檢查重讀槽位, 其後新登入之帳號自動納入; 給了而無效即reject</p></td>
         </tr>
 
     
@@ -3160,12 +4369,12 @@ slotsRoot: opt.slotsRoot &gt; ~/.w-manage-ai/claude</p>
             
                 <td class="default">
                 
-                    <code>100</code>
+                    <code>99.5</code>
                 
                 </td>
             
 
-            <td class="description last"><p>輸入切換門檻百分比, 須大於0且不超過100, 任一全帳號視窗(5小時、7天)之使用率大於等於此值即切換, 預設100</p></td>
+            <td class="description last"><p>輸入切換門檻百分比, 須大於0且不超過100, 任一全帳號視窗(5小時、7天)之使用率大於等於此值即切換, 預設99.5</p></td>
         </tr>
 
     
@@ -3278,7 +4487,7 @@ slotsRoot: opt.slotsRoot &gt; ~/.w-manage-ai/claude</p>
 
         
 <div class="param-desc">
-    <p>回傳Promise, resolve為{ action, from, to, usedPercent, reason, candidates, warnings }, action為'keep'(未達門檻)、'switched'(已切換)、'not-in-list'(使用中帳號不在清單, 不動作)、'quota-error'(查不到使用中帳號之額度, 不動作)、'exhausted'(清單內無可用帳號)、'changed'(判斷期間使用中帳號已被他方切換, 不動作)或'busy'(另一個輪換正在執行); reject為Error, 槽位缺漏時Error另帶missing為缺漏之email陣列</p>
+    <p>回傳Promise, resolve為{ action, from, to, usedPercent, reason, candidates, warnings }, action為'keep'(未達門檻)、'switched'(已切換)、'single'(有效帳號不足2個, 不動作, reason寫明帳號數, 另帶accounts為帳號數)、'not-in-list'(使用中帳號不在清單, 不動作)、'quota-error'(查不到使用中帳號之額度, 不動作)、'exhausted'(清單內無可用帳號)、'changed'(判斷期間使用中帳號已被他方切換, 不動作)或'busy'(另一個輪換正在執行); reject為Error, 槽位缺漏時Error另帶missing為缺漏之email陣列</p>
 </div>
 
 
@@ -3305,7 +4514,7 @@ slotsRoot: opt.slotsRoot &gt; ~/.w-manage-ai/claude</p>
 
     
 
-    <h4 class="name" id="startRotateClaude"><span class="type-signature"></span>startRotateClaude<span class="signature">(opt)</span><span class="type-signature"> &rarr; {Object}</span></h4>
+    <h4 class="name" id="runAutostartCli"><span class="type-signature type-signature-async">(async) </span>runAutostartCli<span class="signature">(args, env<span class="signature-attributes">opt</span>)</span><span class="type-signature"> &rarr; {Promise}</span></h4>
 
     
 
@@ -3315,21 +4524,13 @@ slotsRoot: opt.slotsRoot &gt; ~/.w-manage-ai/claude</p>
 <dl class="details">
     
     <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>常駐定時檢查並依額度自動輪換帳號: 啟動後立即檢查一次, 其後於每次檢查結束後隔intervalMs再檢查(不重疊); 每次檢查同rotateClaude</p>
-<p>參數同rotateClaude, 於呼叫時解析一次(其後改動opt不影響), 給了而無效即同步拋錯、不啟動; 檢查拋錯(如槽位缺漏)不中止計時器, 以action為'error'之結果通知.</p>
-<p>觀察回調opt.onTrace之事件(凍結物件{ type, ... }, 同步呼叫, 回調拋錯與回傳之rejection忽略, 呼叫stop後不再呼叫):
-'start' { intervalMs, accounts }: 啟動時, accounts為輪換清單之帳號數
-'check' { n }: 第n次檢查開始
-'result' { n, action, from, to, usedPercent, reason }: 第n次檢查完成(欄位同rotateClaude之結果)
-'error' { n, reason }: 第n次檢查拋錯
-'wait' { n, delayMs }: 第n次檢查後已排定下一次
-'stop' { n }: 呼叫stop時, 為最後一個事件</p></li></ul></dd>
+    <dd class="tag-description"><ul class="dummy"><li><p>執行claudeAutostart.mjs(可注入, 供測試); 回傳離開碼. 只在Windows有效; 本命令只產XML、印指令與唯讀查詢, 不自行註冊、不自行刪除工作排程</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="claudeRotate.mjs.html">claudeRotate.mjs</a>, <a href="claudeRotate.mjs.html#line302">line 302</a>
+        <a href="cliAutostart.mjs.html">cliAutostart.mjs</a>, <a href="cliAutostart.mjs.html#line46">line 46</a>
     </li></ul></dd>
     
 
@@ -3389,7 +4590,878 @@ slotsRoot: opt.slotsRoot &gt; ~/.w-manage-ai/claude</p>
         <th>Type</th>
 
         
+        <th>Attributes</th>
+        
 
+        
+        <th>Default</th>
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>args</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Array</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入命令列參數</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>env</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Object</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>{}</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入執行環境: opt為轉傳getClaudePaths之設定, platform為平台名(預設process.platform), nodePath為node路徑(預設process.execPath), scriptPath為claudeRotate.mjs路徑, funSid為取SID之函數, funQuery為schtasks查詢函數, out與err為輸出函數</p></td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<h5 class="h5-returns">Returns:</h5>
+
+        
+<div class="param-desc">
+    <p>回傳Promise, resolve為離開碼: 0=完成; 1=平台不支援或執行失敗(如取不到SID); 2=參數錯誤</p>
+</div>
+
+
+
+<dl class="param-type">
+    <dt>
+        Type
+    </dt>
+    <dd>
+        
+<span class="param-type">Promise</span>
+
+
+
+    </dd>
+</dl>
+
+    
+
+
+
+        
+            
+
+    
+
+    <h4 class="name" id="runListCli"><span class="type-signature type-signature-async">(async) </span>runListCli<span class="signature">(args, env<span class="signature-attributes">opt</span>)</span><span class="type-signature"> &rarr; {Promise}</span></h4>
+
+    
+
+
+
+
+<dl class="details">
+    
+    <dt class="tag-description">Description:</dt>
+    <dd class="tag-description"><ul class="dummy"><li><p>執行claudeList.mjs(可注入, 供測試); 回傳離開碼</p></li></ul></dd>
+    
+
+    
+    <dt class="tag-source">Source:</dt>
+    <dd class="tag-source"><ul class="dummy"><li>
+        <a href="cliList.mjs.html">cliList.mjs</a>, <a href="cliList.mjs.html#line35">line 35</a>
+    </li></ul></dd>
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+</dl>
+
+
+
+
+
+
+
+
+
+
+
+
+
+    <h5 class="h5-parameters">Parameters:</h5>
+    
+
+<table class="params">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+        <th>Attributes</th>
+        
+
+        
+        <th>Default</th>
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>args</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Array</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入命令列參數, 可給--quota</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>env</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Object</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>{}</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入執行環境: opt為轉傳listClaude之設定, out與err為輸出函數</p></td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<h5 class="h5-returns">Returns:</h5>
+
+        
+<div class="param-desc">
+    <p>回傳Promise, resolve為離開碼: 0=已列出(槽位不足2個者另印說明); 1=列出失敗; 2=參數錯誤</p>
+</div>
+
+
+
+<dl class="param-type">
+    <dt>
+        Type
+    </dt>
+    <dd>
+        
+<span class="param-type">Promise</span>
+
+
+
+    </dd>
+</dl>
+
+    
+
+
+
+        
+            
+
+    
+
+    <h4 class="name" id="runRotateCli"><span class="type-signature type-signature-async">(async) </span>runRotateCli<span class="signature">(args, env<span class="signature-attributes">opt</span>)</span><span class="type-signature"> &rarr; {Promise}</span></h4>
+
+    
+
+
+
+
+<dl class="details">
+    
+    <dt class="tag-description">Description:</dt>
+    <dd class="tag-description"><ul class="dummy"><li><p>執行claudeRotate.mjs(可注入, 供測試); 回傳離開碼</p></li></ul></dd>
+    
+
+    
+    <dt class="tag-source">Source:</dt>
+    <dd class="tag-source"><ul class="dummy"><li>
+        <a href="cliRotate.mjs.html">cliRotate.mjs</a>, <a href="cliRotate.mjs.html#line111">line 111</a>
+    </li></ul></dd>
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+</dl>
+
+
+
+
+
+
+
+
+
+
+
+
+
+    <h5 class="h5-parameters">Parameters:</h5>
+    
+
+<table class="params">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+        <th>Attributes</th>
+        
+
+        
+        <th>Default</th>
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>args</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Array</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入命令列參數</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>env</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Object</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>{}</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入執行環境: opt為轉傳各函數之設定(slotsRoot、configDir、globalConfigPath、funGetQuota), extra為另轉傳startRotateClaude之設定, out為輸出函數, now為取現在時間之函數, onStart為常駐啟動後以控制代碼呼叫之函數, handleSignals為是否接收SIGINT與SIGTERM並正常停止</p></td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<h5 class="h5-returns">Returns:</h5>
+
+        
+<div class="param-desc">
+    <p>回傳Promise, resolve為離開碼: 0=正常(未達門檻、已切換、不在清單、另一個輪換執行中、已有監看者、監看正常結束); 1=執行失敗、查不到額度、停止請求逾時; 2=參數錯誤; 3=清單內已無可用帳號; 4=本機帳號不足2個</p>
+</div>
+
+
+
+<dl class="param-type">
+    <dt>
+        Type
+    </dt>
+    <dd>
+        
+<span class="param-type">Promise</span>
+
+
+
+    </dd>
+</dl>
+
+    
+
+
+
+        
+            
+
+    
+
+    <h4 class="name" id="runSwitchCli"><span class="type-signature type-signature-async">(async) </span>runSwitchCli<span class="signature">(args, env<span class="signature-attributes">opt</span>)</span><span class="type-signature"> &rarr; {Promise}</span></h4>
+
+    
+
+
+
+
+<dl class="details">
+    
+    <dt class="tag-description">Description:</dt>
+    <dd class="tag-description"><ul class="dummy"><li><p>執行claudeSwitch.mjs(可注入, 供測試); 回傳離開碼</p></li></ul></dd>
+    
+
+    
+    <dt class="tag-source">Source:</dt>
+    <dd class="tag-source"><ul class="dummy"><li>
+        <a href="cliSwitch.mjs.html">cliSwitch.mjs</a>, <a href="cliSwitch.mjs.html#line17">line 17</a>
+    </li></ul></dd>
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+</dl>
+
+
+
+
+
+
+
+
+
+
+
+
+
+    <h5 class="h5-parameters">Parameters:</h5>
+    
+
+<table class="params">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+        <th>Attributes</th>
+        
+
+        
+        <th>Default</th>
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>args</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Array</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入命令列參數, 第1個為目標email</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>env</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Object</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>{}</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入執行環境: opt為轉傳各函數之設定, out與err為輸出函數, observeMs為切換後再看一次全域設定之等待毫秒(預設3000, 0為不看)</p></td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<h5 class="h5-returns">Returns:</h5>
+
+        
+<div class="param-desc">
+    <p>回傳Promise, resolve為離開碼: 0=已切換或已是該帳號; 1=用法錯誤或切換失敗; 4=本機槽位不足2個(說明後結束, 不切換)</p>
+</div>
+
+
+
+<dl class="param-type">
+    <dt>
+        Type
+    </dt>
+    <dd>
+        
+<span class="param-type">Promise</span>
+
+
+
+    </dd>
+</dl>
+
+    
+
+
+
+        
+            
+
+    
+
+    <h4 class="name" id="startRotateClaude"><span class="type-signature"></span>startRotateClaude<span class="signature">(opt<span class="signature-attributes">opt</span>)</span><span class="type-signature"> &rarr; {Object}</span></h4>
+
+    
+
+
+
+
+<dl class="details">
+    
+    <dt class="tag-description">Description:</dt>
+    <dd class="tag-description"><ul class="dummy"><li><p>常駐定時檢查並依額度自動輪換帳號: 啟動後立即檢查一次, 其後於每次檢查結束後隔intervalMs再檢查(不重疊); 每次檢查同rotateClaude</p>
+<p>參數同rotateClaude, 於呼叫時解析一次(其後改動opt不影響; emails未給時每次檢查重讀槽位), 給了而無效即同步拋錯、不啟動; 檢查拋錯(如槽位缺漏)不中止計時器, 以action為'error'之結果通知.</p>
+<p>opt.stopAfterSwitch為true時: 某次檢查為'switched'且目標額度已知未達門檻(reason為空)即自動停止; 換到額度未知之帳號者不停, 待之後某次檢查確認使用中帳號額度已知且未達門檻('keep'), 或再換到已知者, 才停; 'exhausted'等其餘結果不停.</p>
+<p>opt.singleton為true時(R9): 一台一個監看者. 啟動時讀<slotsRoot>/_watch.json, 其pid仍存活且心跳未逾3倍間隔加60秒者即同步拋錯(Error帶watcher, 為該登錄, 不含權杖), 否則以排他方式登錄自己; 每次檢查與等待期間更新心跳, 更新前核對登錄仍是自己(被接手即停止, reason為'superseded'); 等待期間每stopPollMs毫秒檢查停止請求(見stopWatchClaude), 只回應指名自己者(reason為'requested'); 停止時只刪除仍屬自己之登錄.</p>
+<p>觀察回調opt.onTrace之事件(凍結物件{ type, ... }, 同步呼叫, 回調拋錯與回傳之rejection忽略, 呼叫stop後不再呼叫):
+'start' { intervalMs, accounts }: 啟動時, accounts為輪換清單之帳號數, 未給emails時為null
+'check' { n }: 第n次檢查開始
+'result' { n, action, from, to, usedPercent, reason }: 第n次檢查完成(欄位同rotateClaude之結果)
+'error' { n, reason }: 第n次檢查拋錯
+'heartbeat' { n }: singleton時心跳已更新(n為已開始之檢查次數)
+'wait' { n, delayMs }: 第n次檢查後已排定下一次
+'stop' { n, reason }: 計時器停止, 為最後一個事件; reason為'manual'(呼叫stop)、'switched'(stopAfterSwitch之自動停止)、'requested'(收到停止請求)、'superseded'(登錄被他方接手)</p></li></ul></dd>
+    
+
+    
+    <dt class="tag-source">Source:</dt>
+    <dd class="tag-source"><ul class="dummy"><li>
+        <a href="claudeRotate.mjs.html">claudeRotate.mjs</a>, <a href="claudeRotate.mjs.html#line283">line 283</a>
+    </li></ul></dd>
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+</dl>
+
+
+
+
+
+
+
+
+
+
+
+
+
+    <h5 class="h5-parameters">Parameters:</h5>
+    
+
+<table class="params">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+        <th>Attributes</th>
+        
+
+        
+        <th>Default</th>
         
 
         <th class="last">Description</th>
@@ -3415,7 +5487,23 @@ slotsRoot: opt.slotsRoot &gt; ~/.w-manage-ai/claude</p>
             </td>
 
             
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
 
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>{}</code>
+                
+                </td>
             
 
             <td class="description last"><p>輸入設定物件, 另收rotateClaude之全部參數</p>
@@ -3454,7 +5542,7 @@ slotsRoot: opt.slotsRoot &gt; ~/.w-manage-ai/claude</p>
             <td class="type">
             
                 
-<span class="param-type">Integer</span>
+<span class="param-type">Number</span>
 
 
 
@@ -3565,6 +5653,166 @@ slotsRoot: opt.slotsRoot &gt; ~/.w-manage-ai/claude</p>
         </tr>
 
     
+
+        <tr>
+            
+                <td class="name"><code>stopAfterSwitch</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Boolean</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>false</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入是否於切換成功(且目標額度已知未達門檻)後自動停止, 非布林視為未給, 預設false</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>singleton</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Boolean</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>false</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入是否為本機唯一之監看者(已有存活者即同步拋錯), 非布林視為未給, 預設false</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>stopPollMs</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Number</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>2000</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入singleton時檢查停止請求與更新心跳之間隔毫秒, 須為正整數且不超過2147483647, 非預期之輸入視為未給, 預設2000</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>logPath</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">String</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>''</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入log檔路徑, 僅記入登錄供查詢, 本函數不寫入, 非預期之輸入視為未給, 預設''</p></td>
+        </tr>
+
+    
     </tbody>
 </table>
 
@@ -3594,7 +5842,7 @@ slotsRoot: opt.slotsRoot &gt; ~/.w-manage-ai/claude</p>
 
         
 <div class="param-desc">
-    <p>回傳{ stop }, stop()停止計時器並回傳Promise, 於進行中之檢查結束後resolve; 重複呼叫回傳同一個Promise</p>
+    <p>回傳{ stop, done }: stop()停止計時器並回傳Promise, 於進行中之檢查結束後resolve, 重複呼叫回傳同一個Promise; done為Promise, 於計時器停止(手動或自動)並移除登錄後resolve為{ reason, n }</p>
 </div>
 
 
@@ -3606,6 +5854,335 @@ slotsRoot: opt.slotsRoot &gt; ~/.w-manage-ai/claude</p>
     <dd>
         
 <span class="param-type">Object</span>
+
+
+
+    </dd>
+</dl>
+
+    
+
+
+
+        
+            
+
+    
+
+    <h4 class="name" id="stopWatchClaude"><span class="type-signature type-signature-async">(async) </span>stopWatchClaude<span class="signature">(opt<span class="signature-attributes">opt</span>)</span><span class="type-signature"> &rarr; {Promise}</span></h4>
+
+    
+
+
+
+
+<dl class="details">
+    
+    <dt class="tag-description">Description:</dt>
+    <dd class="tag-description"><ul class="dummy"><li><p>請現存之監看者自行停止, 並等它結束(不以殺行程停止: 殺在切換中途會使憑證與oauthAccount不一致)</p>
+<p>作法: 寫入<slotsRoot>/_watch.stop(內含目標之pid與startedAt), 監看者於等待期間每stopPollMs毫秒檢查一次, 只回應指名自己者, 結束前刪除請求檔並移除登錄; 逾時即撤回請求並回傳失敗</p></li></ul></dd>
+    
+
+    
+    <dt class="tag-source">Source:</dt>
+    <dd class="tag-source"><ul class="dummy"><li>
+        <a href="claudeWatch.mjs.html">claudeWatch.mjs</a>, <a href="claudeWatch.mjs.html#line283">line 283</a>
+    </li></ul></dd>
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+</dl>
+
+
+
+
+
+
+
+
+
+
+
+
+
+    <h5 class="h5-parameters">Parameters:</h5>
+    
+
+<table class="params">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+        <th>Attributes</th>
+        
+
+        
+        <th>Default</th>
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>opt</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Object</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>{}</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入設定物件, 另收getClaudePaths之slotsRoot</p>
+                <h6>Properties</h6>
+                
+
+<table class="params">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+        <th>Attributes</th>
+        
+
+        
+        <th>Default</th>
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>timeoutMs</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Number</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>30000</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入等待毫秒數, 須為正整數且不超過2147483647, 非預期之輸入視為未給, 預設30000</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>pollMs</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Number</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>200</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入檢查登錄是否已移除之間隔毫秒數, 非預期之輸入視為未給, 預設200</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>onTrace</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">function</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>null</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入觀察回調函數, 格式為(e)=&gt;{}, 事件'request' { pid }(已寫入請求)、'poll' { n }(第n次檢查)、'settle' { state }(結束, state同回傳), 預設null</p></td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+            </td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<h5 class="h5-returns">Returns:</h5>
+
+        
+<div class="param-desc">
+    <p>回傳Promise, resolve為{ ok, state, watcher }: state為'none'(無存活之監看者, ok為true)、'stopped'(目標已結束並移除登錄, ok為true)、'gone'(目標行程已不存在, ok為true)、'timeout'(逾時, ok為false); watcher為目標之登錄(同getWatchClaude)或null</p>
+</div>
+
+
+
+<dl class="param-type">
+    <dt>
+        Type
+    </dt>
+    <dd>
+        
+<span class="param-type">Promise</span>
 
 
 
@@ -3820,7 +6397,7 @@ slotsRoot: opt.slotsRoot &gt; ~/.w-manage-ai/claude</p>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="claudeAccounts.mjs.html">claudeAccounts.mjs</a>, <a href="claudeAccounts.mjs.html#line220">line 220</a>
+        <a href="claudeAccounts.mjs.html">claudeAccounts.mjs</a>, <a href="claudeAccounts.mjs.html#line263">line 263</a>
     </li></ul></dd>
     
 
@@ -4663,7 +7240,7 @@ slotsRoot: opt.slotsRoot &gt; ~/.w-manage-ai/claude</p>
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 13 2026 15:53:11 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 13 2026 20:37:30 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

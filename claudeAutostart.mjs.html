@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    
+    <meta charset="utf-8">
+    <title>claudeAutostart.mjs - Documentation</title>
+    
+    
+    <script src="scripts/prettify/prettify.js"></script>
+    <script src="scripts/prettify/lang-css.js"></script>
+    <!--[if lt IE 9]>
+      <script src="//html5shiv.googlecode.com/svn/trunk/html5.js"></script>
+    <![endif]-->
+    <link type="text/css" rel="stylesheet" href="styles/prettify.css">
+    <link type="text/css" rel="stylesheet" href="styles/jsdoc.css">
+    <script src="scripts/nav.js" defer></script>
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body>
+
+<input type="checkbox" id="nav-trigger" class="nav-trigger" />
+<label for="nav-trigger" class="navicon-button x">
+  <div class="navicon"></div>
+</label>
+
+<label for="nav-trigger" class="overlay"></label>
+
+<nav >
+    
+    
+    <h2><a href="index.html">Home</a></h2><h3>Namespaces</h3><ul><li><a href="WManageAi.html">WManageAi</a></li></ul><h3>Global</h3><ul><li><a href="global.html#acquireDirLock">acquireDirLock</a></li><li><a href="global.html#buildWatchTaskXml">buildWatchTaskXml</a></li><li><a href="global.html#captureClaude">captureClaude</a></li><li><a href="global.html#getActiveClaude">getActiveClaude</a></li><li><a href="global.html#getClaudePaths">getClaudePaths</a></li><li><a href="global.html#getCredInfo">getCredInfo</a></li><li><a href="global.html#getWatchClaude">getWatchClaude</a></li><li><a href="global.html#listClaude">listClaude</a></li><li><a href="global.html#listSlotDirs">listSlotDirs</a></li><li><a href="global.html#loginClaude">loginClaude</a></li><li><a href="global.html#normEmail">normEmail</a></li><li><a href="global.html#parseAutostartArgs">parseAutostartArgs</a></li><li><a href="global.html#parseRotateArgs">parseRotateArgs</a></li><li><a href="global.html#readJsonFile">readJsonFile</a></li><li><a href="global.html#readSlot">readSlot</a></li><li><a href="global.html#registerWatch">registerWatch</a></li><li><a href="global.html#resolveClaudeExe">resolveClaudeExe</a></li><li><a href="global.html#rotateClaude">rotateClaude</a></li><li><a href="global.html#runAutostartCli">runAutostartCli</a></li><li><a href="global.html#runListCli">runListCli</a></li><li><a href="global.html#runRotateCli">runRotateCli</a></li><li><a href="global.html#runSwitchCli">runSwitchCli</a></li><li><a href="global.html#startRotateClaude">startRotateClaude</a></li><li><a href="global.html#stopWatchClaude">stopWatchClaude</a></li><li><a href="global.html#stringifyLike">stringifyLike</a></li><li><a href="global.html#switchClaude">switchClaude</a></li><li><a href="global.html#withDirLocks">withDirLocks</a></li><li><a href="global.html#writeSlot">writeSlot</a></li><li><a href="global.html#writeTextAtomic">writeTextAtomic</a></li></ul>
+    
+</nav>
+
+<div id="main">
+    
+    <h1 class="page-title">claudeAutostart.mjs</h1>
+    
+
+    
+
+
+
+    
+    <section>
+        <article>
+            <pre class="prettyprint source linenums"><code>import path from 'path'
+import isestr from 'wsemi/src/isestr.mjs'
+import execProcess from 'wsemi/src/execProcess.mjs'
+import WDataCsv from 'w-data-csv/src/WDataCsv.mjs'
+
+
+//開機自動監看(R10): 以Windows工作排程器常駐執行claudeRotate.mjs --interval; 本檔為可測之純函數(XML產製、SID與schtasks輸出之解析)與取SID之執行包裝, 不註冊、不刪除任何排程工作
+let TASK_NAME = 'w-manage-ai claude watch'
+
+
+function escXml(s) {
+    return String(s).replace(/&amp;/g, '&amp;amp;').replace(/&lt;/g, '&amp;lt;').replace(/>/g, '&amp;gt;').replace(/"/g, '&amp;quot;').replace(/'/g, '&amp;apos;')
+}
+
+
+let isPlainPath = (v) => isestr(v) &amp;&amp; !v.includes('\0') &amp;&amp; !v.includes('"')
+
+
+/**
+ * 產製常駐監看之工作排程XML(型態B常駐): 開機觸發加每10分鐘之時間觸發作心跳, ExecutionTimeLimit為PT0S, MultipleInstancesPolicy為IgnoreNew, LogonType為S4U(session 0, 無視窗, 註冊須管理員); 動作為以node執行claudeRotate.mjs --interval, 工作目錄為腳本所在資料夾
+ *
+ * @param {Object} o 輸入設定物件, 皆必給
+ * @param {String} o.nodePath 輸入node執行檔路徑
+ * @param {String} o.scriptPath 輸入claudeRotate.mjs之絕對路徑
+ * @param {String} o.sid 輸入執行帳號之SID(S-1-...)
+ * @param {Number} o.threshold 輸入切換門檻百分比, 大於0且不超過100
+ * @param {Number} o.intervalMin 輸入檢查間隔分鐘, 1至1440之整數
+ * @param {String} o.logPath 輸入log檔路徑
+ * @returns {String} 回傳XML字串(宣告為UTF-16, 寫檔須用encodeTaskXml)
+ */
+function buildWatchTaskXml(o) {
+    if (!isPlainPath(o.nodePath)) {
+        throw new Error('invalid nodePath: must be a non-empty string without quote or NUL')
+    }
+    if (!isPlainPath(o.scriptPath)) {
+        throw new Error('invalid scriptPath: must be a non-empty string without quote or NUL')
+    }
+    if (!isPlainPath(o.logPath)) {
+        throw new Error('invalid logPath: must be a non-empty string without quote or NUL')
+    }
+    if (!isestr(o.sid) || !/^S-1-\d+(?:-\d+)+$/.test(o.sid)) {
+        throw new Error('invalid sid: must be a Windows SID')
+    }
+    if (typeof o.threshold !== 'number' || !(o.threshold > 0 &amp;&amp; o.threshold &lt;= 100)) {
+        throw new Error('invalid threshold: must be a number greater than 0 and at most 100')
+    }
+    if (!Number.isInteger(o.intervalMin) || o.intervalMin &lt; 1 || o.intervalMin > 1440) {
+        throw new Error('invalid intervalMin: must be an integer from 1 to 1440')
+    }
+    let args = `"${o.scriptPath}" --interval ${o.intervalMin} --threshold ${o.threshold} --log "${o.logPath}"`
+    let lines = [
+        '&lt;?xml version="1.0" encoding="UTF-16"?>',
+        '&lt;Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
+        '  &lt;RegistrationInfo>',
+        '    &lt;Description>w-manage-ai: watch the quota of the active Claude account and switch to the next account&lt;/Description>',
+        '  &lt;/RegistrationInfo>',
+        '  &lt;Triggers>',
+        '    &lt;BootTrigger>',
+        '      &lt;Enabled>true&lt;/Enabled>',
+        '    &lt;/BootTrigger>',
+        '    &lt;TimeTrigger>',
+        '      &lt;Repetition>',
+        '        &lt;Interval>PT10M&lt;/Interval>',
+        '        &lt;StopAtDurationEnd>false&lt;/StopAtDurationEnd>',
+        '      &lt;/Repetition>',
+        '      &lt;StartBoundary>2026-01-01T00:00:00&lt;/StartBoundary>',
+        '      &lt;Enabled>true&lt;/Enabled>',
+        '    &lt;/TimeTrigger>',
+        '  &lt;/Triggers>',
+        '  &lt;Principals>',
+        '    &lt;Principal id="Author">',
+        `      &lt;UserId>${escXml(o.sid)}&lt;/UserId>`,
+        '      &lt;LogonType>S4U&lt;/LogonType>',
+        '      &lt;RunLevel>LeastPrivilege&lt;/RunLevel>',
+        '    &lt;/Principal>',
+        '  &lt;/Principals>',
+        '  &lt;Settings>',
+        '    &lt;MultipleInstancesPolicy>IgnoreNew&lt;/MultipleInstancesPolicy>',
+        '    &lt;DisallowStartIfOnBatteries>false&lt;/DisallowStartIfOnBatteries>',
+        '    &lt;StopIfGoingOnBatteries>false&lt;/StopIfGoingOnBatteries>',
+        '    &lt;AllowHardTerminate>true&lt;/AllowHardTerminate>',
+        '    &lt;StartWhenAvailable>true&lt;/StartWhenAvailable>',
+        '    &lt;RunOnlyIfNetworkAvailable>false&lt;/RunOnlyIfNetworkAvailable>',
+        '    &lt;AllowStartOnDemand>true&lt;/AllowStartOnDemand>',
+        '    &lt;Enabled>true&lt;/Enabled>',
+        '    &lt;Hidden>false&lt;/Hidden>',
+        '    &lt;WakeToRun>false&lt;/WakeToRun>',
+        '    &lt;ExecutionTimeLimit>PT0S&lt;/ExecutionTimeLimit>',
+        '  &lt;/Settings>',
+        '  &lt;Actions Context="Author">',
+        '    &lt;Exec>',
+        `      &lt;Command>${escXml(o.nodePath)}&lt;/Command>`,
+        `      &lt;Arguments>${escXml(args)}&lt;/Arguments>`,
+        `      &lt;WorkingDirectory>${escXml(path.win32.dirname(o.scriptPath))}&lt;/WorkingDirectory>`,
+        '    &lt;/Exec>',
+        '  &lt;/Actions>',
+        '&lt;/Task>',
+    ]
+    return `${lines.join('\r\n')}\r\n`
+}
+
+
+//encodeTaskXml, 工作排程XML之檔案內容須為UTF-16LE加BOM(無BOM之UTF-8會被schtasks拒收)
+function encodeTaskXml(xml) {
+    return Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(xml, 'utf16le')])
+}
+
+
+//parseWhoamiUser, 自whoami /user之輸出取SID; 取不到即拋錯(不猜)
+function parseWhoamiUser(text) {
+    let m = isestr(text) ? /\bS-1-\d+(?:-\d+)+\b/.exec(text) : null
+    if (!m) {
+        throw new Error('can not determine the SID of the current user from whoami output')
+    }
+    return m[0]
+}
+
+
+//getUserSid, 以whoami.exe /user取本機目前使用者之SID(run可注入)
+async function getUserSid(run) {
+    let exec = run ?? (() => execProcess(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'whoami.exe'), ['/user'], { codeCmd: 'auto', timeout: 15000 }))
+    let text = ''
+    try {
+        text = await exec()
+    }
+    catch (err) {
+        throw new Error('can not run whoami /user to get the SID of the current user')
+    }
+    return parseWhoamiUser(text)
+}
+
+
+//parseSchtasksCsv, CSV之解析交給自有套件w-data-csv之parseCsv(不自寫); 解析schtasks /query /tn &lt;名> /fo csv /v /nh之輸出(2026-12-13於繁中Windows實測: 一列, 欄位順序固定為主機名稱、工作名稱、下次執行時間、狀態、登入模式、上次執行時間、上次結果; 標籤隨語系而異故不用標籤, 而改用csv依位置取, 不用list格式之原因: list輸出於欄位前另有「資料夾:」標頭列, 依行位置取會整體錯位); 上次結果為有號十進位
+async function parseSchtasksCsv(text) {
+    let line = (isestr(text) ? text : '').split(/\r?\n/).find((s) => s.startsWith('"'))
+    let fields = []
+    if (line !== undefined) {
+        try {
+            let mat = await WDataCsv.parseCsv(line, { mode: 'mat' })
+            fields = Array.isArray(mat) &amp;&amp; Array.isArray(mat[0]) ? mat[0] : []
+        }
+        catch (err) {
+            //解析失敗時fields維持初值[], 由下方之欄位數檢查拋錯
+        }
+    }
+    if (fields.length &lt; 7) {
+        throw new Error('can not parse schtasks output')
+    }
+    let n = fields[6].trim() === '' ? NaN : Number(fields[6])
+    return {
+        nextRun: fields[2],
+        status: fields[3],
+        lastRun: fields[5],
+        lastResult: Number.isFinite(n) ? n : null,
+        lastResultHex: Number.isFinite(n) ? `0x${(n >>> 0).toString(16).padStart(8, '0')}` : '',
+    }
+}
+
+
+//queryTask, 唯讀查詢工作排程(schtasks /query), 回傳{ registered, info, detail }; run可注入
+async function queryTask(run) {
+    let exec = run ?? (() => execProcess('schtasks.exe', ['/query', '/tn', TASK_NAME, '/fo', 'csv', '/v', '/nh'], { codeCmd: 'auto', timeout: 30000 }))
+    let text = ''
+    try {
+        text = await exec()
+    }
+    catch (err) {
+        return { registered: false, info: null, detail: isestr(err) ? err.split('\n').slice(1).join(' ').trim().slice(0, 200) : '' }
+    }
+    return { registered: true, info: await parseSchtasksCsv(text), detail: '' }
+}
+
+
+export { TASK_NAME, buildWatchTaskXml, encodeTaskXml, parseWhoamiUser, getUserSid, parseSchtasksCsv, queryTask }
+</code></pre>
+        </article>
+    </section>
+
+
+
+
+    
+    
+</div>
+
+<br class="clear">
+
+<footer>
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 13 2026 20:37:30 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+</footer>
+
+<script>prettyPrint();</script>
+<script src="scripts/polyfill.js"></script>
+<script src="scripts/linenumber.js"></script>
+
+
+
+</body>
+</html>
