@@ -13,6 +13,7 @@ import { readJsonFile, writeTextAtomic, normEmail, isEmail, slotDirOf, readSlot,
 import { getActiveClaude, switchClaude, readAllSlots } from './claudeAccounts.mjs'
 import { getBlocked, getUntil, getUsedMax, getQuota } from './claudeQuota.mjs'
 import { isSingle, singleReason } from './claudeMulti.mjs'
+import { readSwitchLogOpt } from './claudeSwitchLog.mjs'
 import { registerWatch, heartbeatWatch, unregisterWatch, readStopRequest, removeStopRequest } from './claudeWatch.mjs'
 
 
@@ -37,7 +38,10 @@ function parseRotateOpt(opt, fn) {
     let includeScoped = rd.strict('includeScoped', false, (v) => typeof v === 'boolean', 'a boolean')
     let funGetQuota = rd.strict('funGetQuota', getQuotaClaude, isfun, 'a function')
     let p = getClaudePaths(opt)
-    return { emails, threshold, includeScoped, funGetQuota, p, rd }
+    //切換日誌之設定, 原樣轉傳switchClaude; 觸發來源由本模組依呼叫之函數決定
+    let { switchLog, claudeExe } = readSwitchLogOpt(rd)
+    let trigger = fn === 'startRotateClaude' ? 'rotate-watch' : 'rotate-once'
+    return { emails, threshold, includeScoped, funGetQuota, p, rd, switchLog, claudeExe, trigger }
 }
 
 
@@ -45,7 +49,8 @@ function parseRotateOpt(opt, fn) {
  * 檢查使用中帳號之額度, 達門檻即切換至清單中下一個可用之帳號; 執行一次即返回, 供排程呼叫; 要常駐定時檢查用startRotateClaude
  *
  * 額度以w-dispatch-ai之getQuotaClaude唯讀查詢, 不刷新權杖、不送推論請求.
- * 預設門檻99.5%: 額度端點之精確值為小數一位, 真到100%時進行中之請求已會被拒; 換帳號不中斷任務, 提早0.5%換之代價至多0.5%之週額度.
+ * 預設門檻99.5%: 額度端點之精確值為小數一位, 真到100%時進行中之請求已會被拒; 提早0.5%換之代價至多0.5%之週額度.
+ * 切換後, 以原帳號開始而仍開啟之Claude Code互動session不能接續(Claude Code 2.1.346起); 切換之步驟記於切換日誌(見switchClaude).
  * 候選依清單順序自使用中帳號之下一個起算: 先取已知未達門檻者; 皆無時取額度未知者(其access token已過期, 切換後由Claude Code自行刷新, 下一輪再查); 已知達門檻者於其重置時刻前不再查.
  * 清單內(或未給emails時之全部槽位)不足2個帳號即不動作(action為'single').
  * 各參數皆決定是否改寫使用中之憑證, 給了而無效即reject, 不改用預設.
@@ -55,6 +60,8 @@ function parseRotateOpt(opt, fn) {
  * @param {Number} [opt.threshold=99.5] 輸入切換門檻百分比, 須大於0且不超過100, 任一全帳號視窗(5小時、7天)之使用率大於等於此值即切換, 預設99.5
  * @param {Boolean} [opt.includeScoped=false] 輸入是否將單一模型之視窗納入判斷, 預設false
  * @param {Function} [opt.funGetQuota=getQuotaClaude] 輸入額度查詢函數, 格式同w-dispatch-ai之getQuotaClaude(email, { configDir }), 回傳Promise之{ ok, email, windows: [{ usedPercent, resetAt, scope }] }, 供測試或外部額度來源注入, 預設getQuotaClaude
+ * @param {String|Boolean} [opt.switchLog] 輸入切換日誌之路徑, 給false為關閉, 見switchClaude
+ * @param {String} [opt.claudeExe] 輸入claude執行檔, 只供取版本記入切換日誌, 見switchClaude
  * @returns {Promise} 回傳Promise, resolve為{ action, from, to, usedPercent, reason, candidates, warnings }, action為'keep'(未達門檻)、'switched'(已切換)、'single'(有效帳號不足2個, 不動作, reason寫明帳號數, 另帶accounts為帳號數)、'not-in-list'(使用中帳號不在清單, 不動作)、'quota-error'(查不到使用中帳號之額度, 不動作)、'exhausted'(清單內無可用帳號)、'changed'(判斷期間使用中帳號已被他方切換, 不動作)或'busy'(另一個輪換正在執行); reject為Error, 槽位缺漏時Error另帶missing為缺漏之email陣列
  */
 async function rotateClaude(opt) {
@@ -116,7 +123,7 @@ async function rotateWith(cfg) {
 }
 
 
-async function core({ p, emails, threshold, includeScoped, funGetQuota, slots }) {
+async function core({ p, emails, threshold, includeScoped, funGetQuota, slots, switchLog, claudeExe, trigger }) {
     let res = { action: '', from: '', to: '', usedPercent: null, reason: '', candidates: [], warnings: [] }
     let po = { configDir: p.configDir, globalConfigPath: p.globalConfigPath, slotsRoot: p.slotsRoot }
 
@@ -193,7 +200,7 @@ async function core({ p, emails, threshold, includeScoped, funGetQuota, slots })
     }
 
     //切換, 鎖內核對使用中帳號仍是判斷時者
-    let s = await switchClaude(to, { ...po, expectFrom: from })
+    let s = await switchClaude(to, { ...po, expectFrom: from, switchLog, claudeExe, trigger })
     res.warnings.push(...s.warnings)
     if (s.changed) {
         res.action = 'changed'

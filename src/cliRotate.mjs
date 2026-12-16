@@ -1,6 +1,7 @@
 import WManageAi from './WManageAi.mjs'
 import { isEmail } from './claudeStore.mjs'
 import { MIN_ACCOUNTS } from './claudeMulti.mjs'
+import { SESSION_HINT } from './claudeSwitchLog.mjs'
 import { EXIT, fmtTime, makeEmit, parseFlags, toNum, toInt, singleHelp } from './cliCommon.mjs'
 
 
@@ -121,6 +122,13 @@ async function runRotateCli(args, env = {}) {
         return EXIT.usage
     }
     let emit = makeEmit({ out, logPath: cfg.log, now: env.now })
+    //emitResult, 印一次輪換之結果; 實際切換後另印一行提示(已開啟之session不能接續)
+    let emitResult = (r) => {
+        emit(toText(r, cfg.threshold))
+        if (r.action === 'switched') {
+            emit(SESSION_HINT)
+        }
+    }
     //helpSingle, 帳號不足之說明; 數字取輪換判定所用之帳號數(r.accounts), 不另取槽位數(清單過短時槽位可能足夠)
     let helpSingle = (r) => {
         if (cfg.emails !== null) {
@@ -165,7 +173,7 @@ async function runRotateCli(args, env = {}) {
     if (cfg.mode === 'once') {
         try {
             let r = await rotateClaude({ ...opt, emails: cfg.emails, threshold: cfg.threshold })
-            emit(toText(r, cfg.threshold))
+            emitResult(r)
             if (r.action === 'single') {
                 helpSingle(r)
             }
@@ -192,7 +200,7 @@ async function runRotateCli(args, env = {}) {
             logPath: cfg.log,
             ...(env.extra ?? {}),
             onResult: (r) => {
-                emit(toText(r, cfg.threshold))
+                emitResult(r)
                 if (first) {
                     first = false
                     if (r.action === 'single') {

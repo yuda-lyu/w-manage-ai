@@ -1,4 +1,4 @@
-//依額度自動輪換Claude Code使用中之帳號, 並可常駐監看; 換帳號為整台生效(本機全部執行中之Claude Code行程於下一個請求起改用新帳號, 不中斷)
+//依額度自動輪換Claude Code使用中之帳號, 並可常駐監看; 換帳號為整台生效(新開之session與不續接之claude -p用新帳號; 2.1.346起, 以原帳號開始而仍開啟之互動session不能接續)
 //用法: node claudeRotate.mjs [--emails a@x.com,b@x.com] [--threshold 99.5] [--interval 1 [--until-switched]] [--log 檔]
 //      node claudeRotate.mjs --status      印本機現存之監看者(pid、模式、起始時間、log路徑)或「無」
 //      node claudeRotate.mjs --stop        請現存之監看者自行停止並等待結果(不以殺行程停止)

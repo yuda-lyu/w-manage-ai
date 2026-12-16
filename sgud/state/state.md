@@ -2,7 +2,7 @@
 
 本檔記當前已開發功能之最新狀態(現況),藍圖見 `sgud/rule/rulebook.md`.
 
-## Claude 多帳號(1.0.4 開發完成,待使用者發布;package.json 仍為 1.0.3)
+## Claude 多帳號(package.json 1.0.7;切換日誌與切換後提示〔R11、R12〕已開發,待使用者發布)
 
 | 功能 | 進入點 | 狀態 | 規則 |
 |---|---|---|---|
@@ -14,9 +14,11 @@
 | 常駐定時輪換、偵測並自動切換 | `claudeRotate.mjs --interval N [--until-switched] [--log 檔]`、`startRotateClaude(opt)`(`stopAfterSwitch`、`singleton`、`stopPollMs`、`logPath`;回傳 `{ stop, done }`) | 完成,`test/unit-startRotateClaude.test.mjs` 19 案(以 onTrace 事件同步);真實帳號驗收(2026-12-13,1.0.3):注入主帳號虛擬 100%,計時器首次檢查即切至第二帳號 | R6、R7、R8 |
 | 一台一個監看者 | `getWatchClaude(opt)`、`stopWatchClaude(opt)`、`claudeRotate.mjs --status`、`--stop`;登錄 `<slotsRoot>/_watch.json` | 完成,`test/unit-watchClaude.test.mjs` 63 案(含真實雙行程同時起跑、被接手即停、停止請求、殘留鎖;檔案系統錯誤與固定時鐘之界線案);`test/unit-cliClaude.test.mjs` 73 案(含以假家目錄起真實 CLI) | R9 |
 | 開機常駐監看(選配) | `claudeAutostart.mjs --xml <檔> [--threshold N] [--interval N]`、`--status`、`--remove`(Windows) | 完成,`test/unit-claudeAutostart.test.mjs` 41 案(XML 逐元素、編碼、SID 與 schtasks csv 輸出解析〔含真實擷取之夾具〕、CLI);**只產 XML、印指令、唯讀查詢,不自行註冊或刪除**;尚未由使用者註冊,故開機自動啟動之實際行為未驗 | R10 |
+| 切換步驟日誌 | `switchClaude` 內;`<slotsRoot>/_switch.log`、`opt.switchLog`(路徑或 `false`)、`opt.trigger`、`opt.claudeExe` | 完成(`src/claudeSwitchLog.mjs`),`test/unit-switchLog.test.mjs` 53 案(步驟行、各類未切換與失敗、觸發來源、版本取得與上限、輪替、寫入失敗、哨兵假權杖不入日誌);命令列無路徑旗標 | R11 |
+| 切換後之提示(已開啟之 session 不能接續) | `claudeSwitch.mjs`、`claudeRotate.mjs` 之輸出與切換日誌,文字為 `SESSION_HINT` 一處 | 完成,`test/unit-switchLog.test.mjs`、`test/unit-cliClaude.test.mjs`;僅實際切換後印 | R12 |
 
-- 測試總數 260 案(`npm test`;各檔:claudeAutostart 41、claudeRotate 27、cliClaude 73、listClaude 22、startRotateClaude 19、switchClaude 15、watchClaude 63),假憑證、注入額度,不連網;含真實子行程者以假家目錄(`USERPROFILE`、`HOME`、`CLAUDE_CONFIG_DIR`)隔離,不碰真實帳號.
+- 測試總數 313 案(`npm test`;各檔:claudeAutostart 41、claudeRotate 27、cliClaude 73、listClaude 22、startRotateClaude 19、switchClaude 15、switchLog 53、watchClaude 63),假憑證、注入額度,不連網;含真實子行程者以假家目錄(`USERPROFILE`、`HOME`、`CLAUDE_CONFIG_DIR`)隔離,不碰真實帳號.
 - 槽位位置:`%USERPROFILE%\.w-manage-ai\claude\<email>\`(`.credentials.json` 原文、`.claude.json` 只含 `oauthAccount`、`meta.json`);全域設定備份於 `_backup\`(留最近 5 份);輪換帳本 `_rotate.json`、輪換鎖 `_rotate.lock`;監看登錄 `_watch.json`、停止請求 `_watch.stop`、登錄互斥 `_watch.lock`;開機監看之預設 log `_watch.log`(由 `claudeAutostart.mjs` 之 XML 指定).
-- 已知缺口:①Claude Code 2.1.346 之 `.storage-write.lock` 位置與參數未實測(現取 `<configDir>/.storage-write.lock`);②`startRotateClaude` 之系統錯誤摘要分支(`errResult` 之 `syscall`)無測試;③開機自動執行已提供 XML 產製與唯讀查詢,但註冊須管理員,由使用者執行,開機觸發與心跳之實機行為未驗;④「帳號不足」之計數定義於輪換(有效憑證且在清單內者)與列表、切換(槽位列數)略有差異(見 `sgud/feedback/feedback.md`);⑤`SIGINT`、`SIGTERM` 之處理於 Windows 無法測試;⑥被他方接手之監看者,進行中之那一次檢查無法中止(R9 已知限制).
-- VS Code 對話中途換帳號之實測(2026-12-12,外掛 2.1.346,於對話閒置時切換):行程與 session 不變,對話紀錄接續同一檔;切換後第一個請求起,對話紀錄內每筆請求之帳號指紋即改為目標帳號;系統提示與工具不變而快取重建一次(約 24 萬 token);`oauthAccount` 未被改回.本次目標恰為該 session 之建立帳號(`session-owner`),故「This session belongs to another account」詢問框之反應不在本次涵蓋.
+- 已知缺口:①Claude Code 2.1.346 之 `.storage-write.lock` 位置與參數未實測(現取 `<configDir>/.storage-write.lock`);②`startRotateClaude` 之系統錯誤摘要分支(`errResult` 之 `syscall`)無測試;③開機自動執行已提供 XML 產製與唯讀查詢,但註冊須管理員,由使用者執行,開機觸發與心跳之實機行為未驗;④「帳號不足」之計數定義於輪換(有效憑證且在清單內者)與列表、切換(槽位列數)略有差異(見 `sgud/feedback/feedback.md`);⑤`SIGINT`、`SIGTERM` 之處理於 Windows 無法測試;⑥被他方接手之監看者,進行中之那一次檢查無法中止(R9 已知限制);⑦提示所述「2.1.347 起 VS Code 改為詢問」未經本套件實測;⑧切換日誌之版本若走 `claude --version`(執行檔非 VS Code 外掛內附時),於取鎖前最多多等 5 秒(實測約 40 毫秒);⑨切換日誌不記參數不合法而於動作前拒收之呼叫,亦不記帳號不足 2 個而未呼叫 `switchClaude` 之情形(命令列與輪換另有輸出).
+- VS Code 對話中途換帳號之實測(2026-12-12,外掛 2.1.346,於對話閒置時切換):行程與 session 不變,對話紀錄接續同一檔;切換後第一個請求起,對話紀錄內每筆請求之帳號指紋即改為目標帳號;系統提示與工具不變而快取重建一次(約 24 萬 token);`oauthAccount` 未被改回.本次目標恰為該 session 之建立帳號(`session-owner`),故「This session belongs to another account」詢問框之反應不在本次涵蓋.**換到非建立帳號者,自 2.1.346 起該 session 不能接續**(2026-12-16 查證,見經驗 §三);「行程與 session 不變、接續同一檔」之結果僅適用於換回建立帳號或 2.1.345 以前.
 - 最近一次驗證(2026-12-13,1.0.4 開發):全套 260 案綠;全套連跑 5 輪與 5 個新增測試檔各單跑 20 次皆 0 失敗;發布包解開目錄之全套 260 案綠(`claude` 不在 PATH,沙箱守門已掛);唯讀實機驗收已跑(列表、額度、狀態、開機監看之 XML 與讀回);R1 盤點為 0;變異檢查首輪抽樣 200(殺 157、存活 42、逾時 1),補案與逐筆處置後無未處置之存活者,另對 `acquireGuard` 全量 65(其中 4 個同步懸置者記為偵測懸置,9 個等價附證據).修前紅:新增模組於舊版不存在,其測試檔於舊版載入即失敗,舊版對現行測試為 `unit-claudeRotate` 7/27、`unit-startRotateClaude` 6/19、`unit-listClaude` 16/22 案紅,`unit-switchClaude` 15/15 不變.

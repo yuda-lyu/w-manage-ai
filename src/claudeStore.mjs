@@ -55,7 +55,8 @@ function writeTextAtomic(fp, text) {
     let r = fsWriteTextAtomic(fp, text, { retries: 10 })
     if (r.error) {
         let msg = isestr(r.error) ? r.error : (r.error.message || 'write failed')
-        throw new Error(`can not write ${path.basename(fp)}: ${msg}`)
+        //系統錯誤代碼保留於code, 供切換日誌之錯誤摘要(只取類別與代碼)
+        throw Object.assign(new Error(`can not write ${path.basename(fp)}: ${msg}`), isestr(r.error.code) ? { code: r.error.code } : {})
     }
 }
 

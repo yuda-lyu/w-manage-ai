@@ -2,6 +2,7 @@ import fs from 'fs'
 import WManageAi from './WManageAi.mjs'
 import { isSingle } from './claudeMulti.mjs'
 import { EXIT, singleHelp } from './cliCommon.mjs'
+import { SESSION_HINT } from './claudeSwitchLog.mjs'
 
 
 let { listClaude, switchClaude, getClaudePaths } = WManageAi
@@ -32,7 +33,7 @@ async function runSwitchCli(args, env = {}) {
             }
             return EXIT.single
         }
-        let r = await switchClaude(email, opt)
+        let r = await switchClaude(email, { ...opt, trigger: 'manual' })
         if (r.already) {
             out(`目前已是 ${r.to}, 未切換(已同步其最新憑證至槽位)`)
         }
@@ -41,6 +42,9 @@ async function runSwitchCli(args, env = {}) {
         }
         for (let w of r.warnings) {
             out(`注意: ${w}`)
+        }
+        if (!r.already && !r.changed) {
+            out(SESSION_HINT)
         }
 
         //再看一次全域設定之帳號是否被Claude Code改回(僅供觀察)

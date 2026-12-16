@@ -10,6 +10,7 @@ import { EXIT, fmtTime, appendLog, makeEmit, parseFlags, toNum, toInt, singleHel
 import { parseRotateArgs, runRotateCli } from '../src/cliRotate.mjs'
 import { runListCli } from '../src/cliList.mjs'
 import { runSwitchCli } from '../src/cliSwitch.mjs'
+import { SESSION_HINT } from '../src/claudeSwitchLog.mjs'
 import { win, createFixture, recorder } from './tools/claudeFixture.mjs'
 
 
@@ -465,7 +466,8 @@ describe('unit-cliClaude', function() {
             assert.strict.equal(r.lines[0], '開始常駐, 每1分鐘檢查一次, 門檻99.5%, 模式until-switched(切換後結束), 清單: 全部槽位')
             assert.ok(r.lines[1].startsWith('已切換: a@x.com(100%) -> b@x.com'), r.lines[1])
             assert.strict.equal(r.lines.at(-1), '監看已停止: 已切換至額度可用之帳號, 監看結束(until-switched)')
-            assert.strict.equal(r.lines.length, 3)
+            assert.strict.equal(r.lines[2], SESSION_HINT) //R12: 切換後之提示
+            assert.strict.equal(r.lines.length, 4)
             assert.strict.equal(fx.liveUuid(), 'uuid-b')
             assert.ok(!fs.existsSync(fpWatch()))
             assert.strict.equal(rec.events.at(-1).reason, 'switched')
@@ -716,7 +718,7 @@ describe('unit-cliClaude', function() {
         it('switches: exit 0, the text with both accounts, the live account changed', async function() {
             let r = await runSw(['b@x.com'])
             assert.strict.equal(r.code, 0)
-            assert.strict.deepEqual(r.out, ['已切換: a@x.com -> b@x.com'])
+            assert.strict.deepEqual(r.out, ['已切換: a@x.com -> b@x.com', SESSION_HINT])
             assert.strict.equal(fx.liveUuid(), 'uuid-b')
         })
 
@@ -751,7 +753,7 @@ describe('unit-cliClaude', function() {
             fs.rmSync(path.join(fx.opt.configDir, '.credentials.json'))
             let r = await runSw(['b@x.com'])
             assert.strict.equal(r.code, 0)
-            assert.strict.deepEqual(r.out, ['已切換: (無) -> b@x.com', '注意: no live credentials, nothing saved before switching'])
+            assert.strict.deepEqual(r.out, ['已切換: (無) -> b@x.com', '注意: no live credentials, nothing saved before switching', SESSION_HINT])
             assert.strict.equal(fx.liveUuid(), 'uuid-b')
         })
 

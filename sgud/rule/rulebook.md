@@ -9,19 +9,40 @@
 | R1 不刷新權杖 | 本套件不呼叫任何權杖端點、不送推論請求、不送暖機訊息;過期之 access token 一律由 Claude Code 自行以 refresh token 刷新.登入只走 `claude auth login`(Anthropic 官方流程) | `git grep -n -E "oauth/token\|v1/messages\|refresh_token" src/` 應為 0 |
 | R2 寫使用中檔案必持 Claude Code 之鎖 | 寫 `.credentials.json`、`.claude.json` 前依序取 `<configDir>/.oauth_refresh.lock`、`<configDir>.lock`、`<configDir>/.storage-write.lock`、`<全域設定>.lock`(資料夾鎖,與 proper-lockfile 相容:憑證鎖殘留判定 60 秒、設定鎖 10 秒,持有期間每 5 秒更新);任一鎖取不到即整次放棄、不動任何檔,已取得者全部釋放 | `src/claudePaths.mjs` 之 `credLocks`、`configLock`;`src/dirLock.mjs` |
 | R3 先存再換、原文照寫、只換一鍵 | 換出前於鎖內重讀使用中憑證寫回其槽位(保住最新輪替之 refresh token);憑證原文照寫不重新序列化;全域設定只替換 `oauthAccount`,其餘鍵與順序、縮排、換行原樣;寫入皆原子(wsemi `fsWriteTextAtomic`);寫後回讀核對 | `src/claudeAccounts.mjs` 之 `switchClaude` |
-| R4 不輸出權杖 | 回傳值、訊息、記錄(含 `--log` 檔與監看登錄)皆不含 accessToken、refreshToken | 輸出 grep 權杖樣式應為 0 |
+| R4 不輸出權杖 | 回傳值、訊息、記錄(含 `--log` 檔、監看登錄與切換日誌)皆不含 accessToken、refreshToken | 輸出 grep 權杖樣式應為 0 |
 | R5 登入不動使用中帳號 | 登入以暫存 `CLAUDE_CONFIG_DIR` 執行,登入前後比對使用中帳號之檔案,有變即警告 | `loginClaude` |
 | R6 自動輪換 | 見下〈R6〉 | `src/claudeRotate.mjs`;`test/unit-claudeRotate.test.mjs`、`test/unit-listClaude.test.mjs`、`test/unit-cliClaude.test.mjs` |
 | R7 定時輪換以事件可觀察 | 見下〈R7〉 | `src/claudeRotate.mjs`;`test/unit-startRotateClaude.test.mjs` |
-| R8 參數檢測 | 依 dspec〈輸入參數之檢測機制〉,opt 一律經 wsemi `getOptReader` 讀取;決定寫入目標或是否改寫憑證之鍵(`configDir`、`globalConfigPath`、`slotsRoot`、`claudeExe`、`expectFrom`、`threshold`、`includeScoped`、`funGetQuota`,及給了即有意義之 `emails`)屬 K3 之例外,給了而無效即拒(`invalid opt.<鍵>: must be <種類>`,不回顯值);`emails` 未給(`undefined`、`null`)為「全部槽位」,給了而無效仍拒;其餘(`email` 預填、`intervalMs`、`onResult`、`onTrace`、`stopAfterSwitch`、`singleton`、`stopPollMs`、`logPath`、`withQuota`、`timeoutMs`、`pollMs`)非預期即視為未給;槽位缺漏之 email 放 `err.missing`,登入失敗之暫存夾放 `err.staging`,不寫入訊息 | `grep -rn "getOptReader" src/`;`test/unit-*.test.mjs` 之 rejects 案 |
+| R8 參數檢測 | 依 dspec〈輸入參數之檢測機制〉,opt 一律經 wsemi `getOptReader` 讀取;決定寫入目標或是否改寫憑證之鍵(`configDir`、`globalConfigPath`、`slotsRoot`、`claudeExe`、`expectFrom`、`threshold`、`includeScoped`、`funGetQuota`,及給了即有意義之 `emails`)屬 K3 之例外,給了而無效即拒(`invalid opt.<鍵>: must be <種類>`,不回顯值);`emails` 未給(`undefined`、`null`)為「全部槽位」,給了而無效仍拒;其餘(`email` 預填、`intervalMs`、`onResult`、`onTrace`、`stopAfterSwitch`、`singleton`、`stopPollMs`、`logPath`、`withQuota`、`timeoutMs`、`pollMs`、`switchLog`、`trigger`)非預期即視為未給;`switchClaude`、`rotateClaude`、`startRotateClaude` 之 `claudeExe` 只供取版本記入切換日誌(R11),給了而無效時版本記「未知」、不起任何程式、不拒絕;槽位缺漏之 email 放 `err.missing`,登入失敗之暫存夾放 `err.staging`,不寫入訊息 | `grep -rn "getOptReader" src/`;`test/unit-*.test.mjs` 之 rejects 案 |
 | R9 一台一個監看者 | 見下〈R9〉 | `src/claudeWatch.mjs`;`test/unit-watchClaude.test.mjs`、`test/unit-cliClaude.test.mjs` |
 | R10 開機常駐監看(選配) | 見下〈R10〉 | `src/claudeAutostart.mjs`、`src/cliAutostart.mjs`;`test/unit-claudeAutostart.test.mjs` |
+| R11 切換步驟日誌 | 見下〈R11〉 | `src/claudeSwitchLog.mjs`、`src/claudeAccounts.mjs`;`test/unit-switchLog.test.mjs` |
+| R12 切換後之提示 | 見下〈R12〉 | `src/claudeSwitchLog.mjs`、`src/cliSwitch.mjs`、`src/cliRotate.mjs`;`test/unit-switchLog.test.mjs`、`test/unit-cliClaude.test.mjs` |
+
+### R11 切換步驟日誌
+
+- **範圍**:凡經 `switchClaude` 之切換皆寫——手動 `claudeSwitch.mjs`、`rotateClaude`、`startRotateClaude`(含 `claudeRotate.mjs` 之單次與監看)、程式庫呼叫;寫入點只在 `switchClaude`,格式與位置之唯一擁有者為 `src/claudeSwitchLog.mjs`,命令列與輪換不另寫一份.
+- **位置與開關**:預設 `<slotsRoot>/_switch.log`(與 `_watch.log` 同夾);`opt.switchLog` 給非空且不含 NUL 之字串為路徑,給 `false` 關閉,其餘(含未給)一律用預設.`rotateClaude`、`startRotateClaude` 原樣轉傳.
+- **寫法**:追加一行一次,沿用 `cliCommon.mjs` 之 `appendLog`(逾 1 MB 改名 `<檔>.1`,只留一份);每行 `YYYY-MM-DD HH:mm:ss`(UTC+8)加 `[pid N]` 加訊息.
+- **觸發來源**:`opt.trigger` 為 `manual`(`claudeSwitch.mjs`)、`rotate-once`(`rotateClaude`)、`rotate-watch`(`startRotateClaude`),其餘(含未給)為 `library`;日誌寫作「手動」「輪換(單次)」「輪換(監看)」「程式庫呼叫」.
+- **行**:開始(來源、`from -> to`、Claude Code 版本);取得鎖;步驟 1 寫回使用中帳號至槽位、步驟 2 寫入目標憑證、步驟 3 備份並替換全域設定之 `oauthAccount`、步驟 4 回讀核對,各一行成敗(略過者寫原因);`warnings` 逐項一行;失敗為「`<步驟>`: 失敗 (錯誤類別 代碼)」(wsemi `getDiagBriefErr`,**不寫 `err.message`**——`JSON.parse` 之錯誤訊息可帶原文;鎖之錯誤另寫鎖名,其訊息只含資料夾名);結束為 `切換結束: 已切換`、`切換結束: 未切換(原因)`(原因:已是該帳號、使用中帳號不符預期、目標槽位不存在、目標憑證無效、目標登入已過期)或 `切換結束: 失敗`.
+- **不寫者**:引數無效(`email`、`opt` 之 K3 鍵)於任何日誌之前即拒絕,不寫(此時呼叫端程式有誤,且未必能定出日誌位置);`rotateClaude` 未走到 `switchClaude` 之結果(`keep`、`exhausted`、`single` 等)非切換,不寫.
+- **Claude Code 版本**:只在取鎖**之前**取得(持鎖期間不起子行程);執行檔依 `opt.claudeExe`(見 `resolveClaudeExe`),其路徑含 VS Code 外掛資料夾名 `anthropic.claude-code-x.y.z` 者,執行檔存在時直接取該版本(不起行程)、不存在記未知(2026-12-16 主控依 C 類外審補:原以路徑名記出假版本),否則執行 `<exe> --version`(wsemi `execCli`,上限 5 秒;另給 `exitGraceMs` 500 毫秒,該行程已結束而其衍生行程仍握著輸出管道時即定案並銷毀管道,命令列不因此退不出去);取不到、`claudeExe` 給了而無效(不改用預設執行檔)記「未知」,不中斷切換;日誌關閉時不取.
+- **不寫入**:權杖、憑證原文、槽位內之檔;email 照 `_watch.log` 之寫法;email 形狀不符者寫 `?`,不讓槽位或全域設定之任意字串進日誌.
+- **寫入失敗**:切換照常完成,回傳之 `warnings` 多一筆 `switch log not written (code …)`(至多一筆).
+- **盤點**:`git grep --untracked -n "_switch\.log\|openSwitchLog" src/`(檔名與建立點只在 `claudeSwitchLog.mjs`、`claudeAccounts.mjs`).
+
+### R12 切換後之提示
+
+- **理由**:Claude Code 2.1.346 起,session 綁定其開始時之帳號(紀錄檔之 `session-owner`);整台換帳號後,以原帳號開始而仍開啟之互動 session 不能接續(2.1.347 起 VS Code 改為先詢問),要續用須 `/fork` 或開新 session;`claude -p` 以 `--resume`/`--continue` 續接他帳號開始之 session 須加 `--allow-account-switch`(官方 changelog).新開之 session 與不續接之 `claude -p` 不受影響.
+- **文字單一常數** `SESSION_HINT`(`src/claudeSwitchLog.mjs`);實際切換成功後(`switched`,非 `already`、`changed`)`claudeSwitch.mjs`、`claudeRotate.mjs` 各印一行,切換日誌亦記一行.命令列之既有輸出行與離開碼不變(只增行).
+- **盤點**:`git grep --untracked -n "SESSION_HINT" src/`(定義一處,使用者為 `cliSwitch.mjs`、`cliRotate.mjs` 與日誌本身).
 
 ### R6 自動輪換
 
 - **資料來源**:以 w-dispatch-ai 之 `getQuotaClaude` 唯讀查額度(`opt.funGetQuota` 可注入外部額度來源,供測試以虛擬額度驗證切換).
 - **門檻**:任一全帳號視窗(5 小時、7 天)之使用率大於等於門檻即換,**預設 99.5%**(單一模型視窗預設不計,`includeScoped` 才計).
-  - **理由(1.0.4,由 100 改為 99.5)**:額度端點之精確值為小數一位,真到 100 時進行中之請求已會被拒;換帳號不中斷任務(見 `sgud/exp/experience.md` 一),提早 0.5% 換之代價至多 0.5% 週額度.
+  - **理由(1.0.4,由 100 改為 99.5)**:額度端點之精確值為小數一位,真到 100 時進行中之請求已會被拒;提早 0.5% 換之代價至多 0.5% 週額度.換帳號對新開之 session 與不續接之 `claude -p` 不中斷(見 `sgud/exp/experience.md` 一);2.1.346 起,以原帳號開始而仍開啟之互動 session 不能接續(R12、`sgud/exp/experience.md` 三).
 - **清單**:`opt.emails` 選用.未給(`undefined`、`null`)時取全部槽位(順序同 `listClaude`,憑證無效者不取),**每次檢查重讀槽位**,其後新登入之帳號自動納入;給了而無效(非陣列、含非 email 項、含未收錄者)仍拒.清單內之 email 依序、重複者只取一次.
 - **帳號不足**:有效帳號(清單內且憑證有效)不足 2 個時**不動作**,回傳 `action: 'single'`、`reason`(寫明帳號數)與 `accounts`(帳號數).此判斷唯一擁有者為 `src/claudeMulti.mjs`(`MIN_ACCOUNTS`、`isSingle`、`singleReason`),輪換內由 `rotateWith` 於取得清單後、查額度之前判定(故不查額度、不取鎖、不動檔).
 - **不動作情形**:查不到使用中帳號之額度、使用中帳號不在清單、判斷期間已被他方切換者皆不動作.
@@ -41,7 +62,7 @@
 
 ### R9 一台一個監看者
 
-換帳號為整機生效(下一個請求起,不中斷執行中之 Claude Code),故整機一個監看者即足,多個只會互搶.
+換帳號為整機生效(下一個請求起;對已開啟之互動 session 之影響見 R12),故整機一個監看者即足,多個只會互搶.
 
 - **登錄**:`<slotsRoot>/_watch.json`(`{ pid, mode, threshold, intervalMs, startedAt, heartbeatAt, log }`,不含權杖,寫入原子);識別為 `(pid, startedAt)`;`mode` 為 `until-switched` 或 `forever`.
 - **存活**:`isPidAlive(pid)` 且心跳(`heartbeatAt`)未逾 `3 × intervalMs + 60 秒`.存活者在即**同步拋錯**(`err.watcher` 為其登錄);殘留(pid 不存在或心跳逾時)者接手;登錄存在而**無法解析即拋錯**(訊息寫明刪除之條件),不當成沒有、不取其中之 pid.

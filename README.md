@@ -17,6 +17,7 @@ A tool for managing multiple AI subscription accounts: login, switching, and aut
 - 適用:要查目前使用中之帳號與各槽位之登入期限、各帳號可否切換(`switchable`)與額度,而不印出任何權杖.
 - 適用:要開機後常駐監看(Windows 工作排程器,本套件只產 XML 與唯讀查詢,不自行註冊).
 - 前提:切換與輪換至少要登入 2 個帳號;不足 2 個時各函數與指令皆不動作並說明(輪換回傳 `action: 'single'`,指令離開碼 4).
+- 不適用:要讓已開啟之 Claude Code session 不中斷地改用另一帳號(自 Claude Code 2.1.346 起不能,見〈切換後已開啟之 session〉).
 - 不適用:派發 AI 任務、多家遞補、查詢額度本身,請用 w-dispatch-ai(本套件之額度查詢即經其 `getQuotaClaude`).
 - 不適用:API 金鑰計費之帳號(本套件只處理訂閱登入之 OAuth 憑證);也不刷新權杖、不送推論請求,過期之 access token 由 Claude Code 自行刷新.
 
@@ -31,8 +32,8 @@ A tool for managing multiple AI subscription accounts: login, switching, and aut
 | WManageAi.captureClaude | [opt] | 把目前使用中(Claude Code正在用)之帳號存成槽位 |
 | WManageAi.listClaude | [opt], [opt.withQuota], [opt.funGetQuota] | 列出全部槽位與目前使用中之帳號(不含任何權杖) |
 | WManageAi.getActiveClaude | [opt] | 取得Claude Code使用中帳號之email(不含任何權杖) |
-| WManageAi.switchClaude | email, [opt], [opt.expectFrom] | 切換Claude Code使用中之帳號為指定email之槽位(不刷新任何權杖, 過期之access token由Claude Code自行以refresh token刷新) |
-| WManageAi.rotateClaude | [opt], [opt.emails], [opt.threshold], [opt.includeScoped], [opt.funGetQuota] | 檢查使用中帳號之額度, 達門檻即切換至清單中下一個可用之帳號; 執行一次即返回, 供排程呼叫; 要常駐定時檢查用startRotateClaude |
+| WManageAi.switchClaude | email, [opt], [opt.expectFrom], [opt.switchLog], [opt.trigger], [opt.claudeExe] | 切換Claude Code使用中之帳號為指定email之槽位(不刷新任何權杖, 過期之access token由Claude Code自行以refresh token刷新) |
+| WManageAi.rotateClaude | [opt], [opt.emails], [opt.threshold], [opt.includeScoped], [opt.funGetQuota], [opt.switchLog], [opt.claudeExe] | 檢查使用中帳號之額度, 達門檻即切換至清單中下一個可用之帳號; 執行一次即返回, 供排程呼叫; 要常駐定時檢查用startRotateClaude |
 | WManageAi.startRotateClaude | [opt], [opt.intervalMs], [opt.onResult], [opt.onTrace], [opt.stopAfterSwitch], [opt.singleton], [opt.stopPollMs], [opt.logPath] | 常駐定時檢查並依額度自動輪換帳號: 啟動後立即檢查一次, 其後於每次檢查結束後隔intervalMs再檢查(不重疊); 每次檢查同rotateClaude |
 | WManageAi.getWatchClaude | [opt] | 取得本機現存且存活之監看者登錄(即以singleton啟動之startRotateClaude, 如claudeRotate.mjs --interval) |
 | WManageAi.stopWatchClaude | [opt], [opt.timeoutMs], [opt.pollMs], [opt.onTrace] | 請現存之監看者自行停止, 並等它結束(不以殺行程停止: 殺在切換中途會使憑證與oauthAccount不一致) |
@@ -85,7 +86,40 @@ node claudeAutostart.mjs --remove             //只印刪除指令, 不自行刪
 
 離開碼:`0` 正常(未達門檻、已切換、已有監看者、監看正常結束);`1` 執行失敗、查不到額度、停止請求逾時;`2` 參數錯誤(不認得之參數,如 `--help`,亦屬此類);`3` 清單內已無可用帳號;`4` 本機帳號不足 2 個.
 
-開機常駐監看:`claudeAutostart.mjs --xml` 產出之工作排程(型態 B 常駐,`PT0S` 不限時,`IgnoreNew`,開機觸發加每 10 分鐘心跳,`S4U` 於 session 0 執行故無視窗,UTF-16LE 含 BOM),依其印出之 `schtasks /create` 指令於**系統管理員終端機**註冊(S4U 註冊須管理員);已有監看者時心跳新起者立即離開,不會疊加.切換為整機生效,下一個請求起即用新帳號,不會中斷執行中之 Claude Code,故整機一個監看者即足.
+開機常駐監看:`claudeAutostart.mjs --xml` 產出之工作排程(型態 B 常駐,`PT0S` 不限時,`IgnoreNew`,開機觸發加每 10 分鐘心跳,`S4U` 於 session 0 執行故無視窗,UTF-16LE 含 BOM),依其印出之 `schtasks /create` 指令於**系統管理員終端機**註冊(S4U 註冊須管理員);已有監看者時心跳新起者立即離開,不會疊加.切換為整機生效,故整機一個監看者即足;新開之 session 與不續接之 `claude -p` 改用新帳號,以原帳號開始而仍開啟之 session 則不能接續(見下節).
+
+### 切換後已開啟之 session
+自 Claude Code 2.1.346 起,session 綁定其開始時之帳號,整台換帳號(手動或自動輪換)後:
+
+- 以原帳號開始而仍開啟之互動 session 每次送出皆被拒(畫面顯示「Nothing was sent: this session can't continue on your current sign-in…」);重新登入目前帳號亦同,只有登回該 session 開始時之帳號才放行.
+- 要續用其對話,在該 session 執行 `/fork`(另開一份副本續用),或開新 session.
+- 自 2.1.347 起 VS Code 與背景 session 於「對話要在與開始時不同之帳號或組織上繼續」前會先詢問(本套件未實測).
+- `claude -p` 以 `--resume`/`--continue` 續接他帳號開始之 session 會停(自 2.1.341 起),加 `--allow-account-switch`(或環境變數 `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`)可續.
+- 新開之 session 與不續接之 `claude -p` 不受影響.
+
+`claudeSwitch.mjs` 與 `claudeRotate.mjs` 於實際切換後會另印一行提示.
+
+### 切換日誌
+凡經 `switchClaude` 之切換(`claudeSwitch.mjs`、`claudeRotate.mjs` 之單次與監看、程式庫呼叫)皆追加步驟日誌,供事後查「換了沒、哪一步失敗」:
+
+- 位置:預設 `<槽位根>/_switch.log`(即 `~/.w-manage-ai/claude/_switch.log`,與 `_watch.log` 同夾);逾 1 MB 改名為 `_switch.log.1`(只留一份舊檔).
+- 程式庫以 `opt.switchLog` 改路徑,給 `false` 關閉(命令列無此旗標,一律用預設).
+- 內容:觸發來源(手動、輪換(單次)、輪換(監看)、程式庫呼叫)、from -> to、本機 Claude Code 版本、取鎖與各步驟之成敗、警告、失敗時之錯誤類別與代碼(取鎖失敗者另附鎖檔名與代碼)、結束結果(已切換、未切換及原因、失敗).
+- 不含任何權杖或憑證內容;帳號以 email 記.
+- 版本:`claude` 執行檔位於 VS Code 外掛資料夾者取自資料夾名(不起行程;該執行檔不存在者記「未知」),否則執行 `claude --version`(在取 Claude Code 之資料夾鎖之前,切換最多因此多等 5 秒;輪換時於其單一實例鎖內取得),取不到記「未知」.
+- 寫不進時照常切換,回傳之 `warnings` 多一筆 `switch log not written (code …)`.
+- 參數不合法(email 格式錯等)而於動作前拒收者不記.
+
+```alias
+2026-01-01 10:00:00 [pid 1234] 切換開始: 來源=手動, a@x.com -> b@x.com, Claude Code版本=2.1.347
+2026-01-01 10:00:00 [pid 1234] 取得Claude Code之鎖: 成功
+2026-01-01 10:00:00 [pid 1234] 步驟1 寫回使用中帳號至槽位: 成功(a@x.com)
+2026-01-01 10:00:00 [pid 1234] 步驟2 寫入目標憑證: 成功
+2026-01-01 10:00:00 [pid 1234] 步驟3 備份並替換全域設定之oauthAccount: 成功
+2026-01-01 10:00:00 [pid 1234] 步驟4 回讀核對: 成功
+2026-01-01 10:00:00 [pid 1234] 切換結束: 已切換 a@x.com -> b@x.com
+2026-01-01 10:00:00 [pid 1234] 提示: 以原帳號開始而仍開啟之Claude Code session不能接續(…)
+```
 
 ### 程式
 ```js
