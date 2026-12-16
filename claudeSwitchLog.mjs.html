@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    
+    <meta charset="utf-8">
+    <title>claudeSwitchLog.mjs - Documentation</title>
+    
+    
+    <script src="scripts/prettify/prettify.js"></script>
+    <script src="scripts/prettify/lang-css.js"></script>
+    <!--[if lt IE 9]>
+      <script src="//html5shiv.googlecode.com/svn/trunk/html5.js"></script>
+    <![endif]-->
+    <link type="text/css" rel="stylesheet" href="styles/prettify.css">
+    <link type="text/css" rel="stylesheet" href="styles/jsdoc.css">
+    <script src="scripts/nav.js" defer></script>
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body>
+
+<input type="checkbox" id="nav-trigger" class="nav-trigger" />
+<label for="nav-trigger" class="navicon-button x">
+  <div class="navicon"></div>
+</label>
+
+<label for="nav-trigger" class="overlay"></label>
+
+<nav >
+    
+    
+    <h2><a href="index.html">Home</a></h2><h3>Namespaces</h3><ul><li><a href="WManageAi.html">WManageAi</a></li></ul><h3>Global</h3><ul><li><a href="global.html#acquireDirLock">acquireDirLock</a></li><li><a href="global.html#buildWatchTaskXml">buildWatchTaskXml</a></li><li><a href="global.html#captureClaude">captureClaude</a></li><li><a href="global.html#getActiveClaude">getActiveClaude</a></li><li><a href="global.html#getClaudePaths">getClaudePaths</a></li><li><a href="global.html#getClaudeVersion">getClaudeVersion</a></li><li><a href="global.html#getCredInfo">getCredInfo</a></li><li><a href="global.html#getWatchClaude">getWatchClaude</a></li><li><a href="global.html#listClaude">listClaude</a></li><li><a href="global.html#listSlotDirs">listSlotDirs</a></li><li><a href="global.html#loginClaude">loginClaude</a></li><li><a href="global.html#normEmail">normEmail</a></li><li><a href="global.html#openSwitchLog">openSwitchLog</a></li><li><a href="global.html#parseAutostartArgs">parseAutostartArgs</a></li><li><a href="global.html#parseRotateArgs">parseRotateArgs</a></li><li><a href="global.html#readJsonFile">readJsonFile</a></li><li><a href="global.html#readSlot">readSlot</a></li><li><a href="global.html#registerWatch">registerWatch</a></li><li><a href="global.html#resolveClaudeExe">resolveClaudeExe</a></li><li><a href="global.html#rotateClaude">rotateClaude</a></li><li><a href="global.html#runAutostartCli">runAutostartCli</a></li><li><a href="global.html#runListCli">runListCli</a></li><li><a href="global.html#runRotateCli">runRotateCli</a></li><li><a href="global.html#runSwitchCli">runSwitchCli</a></li><li><a href="global.html#startRotateClaude">startRotateClaude</a></li><li><a href="global.html#stopWatchClaude">stopWatchClaude</a></li><li><a href="global.html#stringifyLike">stringifyLike</a></li><li><a href="global.html#switchClaude">switchClaude</a></li><li><a href="global.html#withDirLocks">withDirLocks</a></li><li><a href="global.html#writeSlot">writeSlot</a></li><li><a href="global.html#writeTextAtomic">writeTextAtomic</a></li></ul>
+    
+</nav>
+
+<div id="main">
+    
+    <h1 class="page-title">claudeSwitchLog.mjs</h1>
+    
+
+    
+
+
+
+    
+    <section>
+        <article>
+            <pre class="prettyprint source linenums"><code>import path from 'path'
+import isestr from 'wsemi/src/isestr.mjs'
+import execCli from 'wsemi/src/execCli.mjs'
+import getDiagBriefErr from 'wsemi/src/getDiagBriefErr.mjs'
+import fsIsFile from 'wsemi/src/fsIsFile.mjs'
+import { resolveClaudeExe } from './claudePaths.mjs'
+import { isEmail } from './claudeStore.mjs'
+import { appendLog, fmtTime } from './cliCommon.mjs'
+
+
+//切換步驟日誌(R11)與切換後之提示(R12)之單一擁有者; 寫入點只在switchClaude
+
+
+//SESSION_HINT, 切換成功後之提示; claudeSwitch.mjs、claudeRotate.mjs之輸出與切換日誌共用
+let SESSION_HINT = '提示: 以原帳號開始而仍開啟之Claude Code session不能接續(2.1.346起; 2.1.347起VS Code改為先詢問), 要續用請在該session執行/fork或開新session; claude -p以--resume/--continue續接他帳號開始之session須加--allow-account-switch'
+
+
+//SWITCH_LOG_NAME, 預設之日誌檔名(在槽位根目錄, 與_watch.log同夾)
+let SWITCH_LOG_NAME = '_switch.log'
+
+
+//VERSION_TIMEOUT_MS, 取Claude Code版本之上限
+let VERSION_TIMEOUT_MS = 5000
+
+
+//VERSION_EXIT_GRACE_MS, --version之行程已結束而其衍生行程仍握著輸出管道時, 再等此毫秒即以已收到之輸出定案並銷毀管道; 不銷毀則命令列須等衍生行程結束才能退出
+let VERSION_EXIT_GRACE_MS = 500
+
+
+//TRIGGERS, 觸發來源(opt.trigger)與其日誌寫法
+let TRIGGERS = { 'manual': '手動', 'rotate-once': '輪換(單次)', 'rotate-watch': '輪換(監看)', 'library': '程式庫呼叫' }
+
+
+//isSwitchLogOpt, opt.switchLog之合格值: 路徑字串(非空、不含NUL)或false
+let isSwitchLogOpt = (v) => v === false || (isestr(v) &amp;&amp; !v.includes('\0'))
+
+
+//safeEmail, 可寫入日誌之帳號字樣: 合格email取小寫; 空值為'(無)'; 其餘為'?', 不讓槽位或全域設定內之任意字串進日誌
+function safeEmail(v) {
+    if (isEmail(v)) {
+        return v.trim().toLowerCase()
+    }
+    return v ? '?' : '(無)'
+}
+
+
+//errBrief, 錯誤摘要: 只取錯誤類別與代碼, 不取訊息(JSON.parse等之訊息可帶原文); 鎖之錯誤訊息只含鎖資料夾名, 另附之
+function errBrief(err) {
+    let brief = getDiagBriefErr(err, { format: 'text' })
+    let msg = err !== null &amp;&amp; typeof err === 'object' &amp;&amp; isestr(err.message) ? err.message : ''
+    let lock = /^(?:lock busy: |can not (?:create|stat) lock )[^\r\n]*$/.test(msg) ? ` ${msg}` : ''
+    return `${brief}${lock}`
+}
+
+
+/**
+ * 取得本機Claude Code之版本(不連網); 取不到回傳''
+ *
+ * 執行檔依resolveClaudeExe(opt.claudeExe), 其路徑含VS Code外掛資料夾名anthropic.claude-code-x.y.z者, 執行檔存在時直接取該版本(不起行程)、不存在回傳'', 否則執行&lt;exe> --version, 上限timeoutMs.
+ *
+ * @param {String} [claudeExe] 輸入claude執行檔路徑, 未給(undefined、null)時由resolveClaudeExe決定; 給了而無效回傳''(不改用預設執行檔)
+ * @param {Object} [opt={}] 輸入設定物件
+ * @param {Number} [opt.timeoutMs=5000] 輸入上限毫秒
+ * @returns {Promise} 回傳Promise, resolve為版本字串(如'2.1.347')或'', 不reject
+ */
+async function getClaudeVersion(claudeExe, { timeoutMs = VERSION_TIMEOUT_MS } = {}) {
+    let timer = null
+    try {
+        //undefined、null由resolveClaudeExe視為未給; 給了而無效由它拋錯, 此處記為取不到
+        let exe = resolveClaudeExe({ claudeExe })
+        //資料夾名之版本只在執行檔存在時採用(給了不存在之路徑記為取不到, 不由路徑名記出假版本)
+        let m = /anthropic\.claude-code-(\d+\.\d+\.\d+)/.exec(exe)
+        if (m) {
+            return fsIsFile(exe, { followLink: true }) ? m[1] : ''
+        }
+        let cap = new Promise((resolve) => {
+            timer = setTimeout(resolve, timeoutMs)
+        })
+        let r = await Promise.race([execCli(exe, ['--version'], { timeoutMs, exitGraceMs: VERSION_EXIT_GRACE_MS }), cap])
+        let v = r &amp;&amp; r.ok ? /\d+\.\d+\.\d+/.exec(r.stdout) : null
+        return v ? v[0] : ''
+    }
+    catch (err) {
+        return ''
+    }
+    finally {
+        clearTimeout(timer)
+    }
+}
+
+
+//readSwitchLogOpt, 讀日誌相關之opt(rd為呼叫端之getOptReader, 每鍵只讀一次); 回傳之鍵可原樣轉傳switchClaude
+function readSwitchLogOpt(rd) {
+    let switchLog = rd('switchLog', undefined, isSwitchLogOpt, 'a path string or false')
+    let trigger = rd('trigger', 'library', (v) => typeof v === 'string' &amp;&amp; Object.hasOwn(TRIGGERS, v), 'a trigger name', `'library'`)
+    //claudeExe只供取版本, 原樣保留(無效值由getClaudeVersion記為取不到, 不改用預設執行檔)
+    let claudeExe = rd.read('claudeExe')
+    return { switchLog, trigger, claudeExe }
+}
+
+
+/**
+ * 建立一次切換之日誌, 並寫開始行
+ *
+ * 關閉時(switchLog為false)各方法皆為空操作, 且不取版本、不預讀使用中帳號.
+ *
+ * @param {Object} o 輸入{ opt, slotsRoot, to, funFrom }, opt為readSwitchLogOpt之結果, funFrom為取目前使用中帳號email之async函數(拋錯時記'?')
+ * @returns {Promise} 回傳Promise, resolve為{ write(msg), failure(step, err), errorCode() }, errorCode回傳寫入失敗之代碼(未失敗為'')
+ */
+async function openSwitchLog({ opt, slotsRoot, to, funFrom }) {
+    let { switchLog, trigger, claudeExe } = opt
+    let fp = switchLog === false ? '' : (switchLog ?? path.join(slotsRoot, SWITCH_LOG_NAME))
+    let code = ''
+    let write = (msg) => {
+        if (fp === '') {
+            return
+        }
+        let e = appendLog(fp, `${fmtTime(Date.now())} [pid ${process.pid}] ${msg}`)
+        code = code || e
+    }
+    if (fp !== '') {
+        let from = '(未辨識)'
+        try {
+            let a = await funFrom()
+            if (a) {
+                from = safeEmail(a)
+            }
+        }
+        catch (err) {
+            //讀不到使用中帳號時仍要切換與記錄, 其後之步驟行會寫明失敗處
+        }
+        let ver = await getClaudeVersion(claudeExe)
+        write(`切換開始: 來源=${TRIGGERS[trigger]}, ${from} -> ${safeEmail(to)}, Claude Code版本=${ver || '未知'}`)
+    }
+    return {
+        write,
+        failure: (step, err) => {
+            write(`${step}: 失敗 ${errBrief(err)}`)
+            write('切換結束: 失敗')
+        },
+        errorCode: () => code,
+    }
+}
+
+
+export { SESSION_HINT, readSwitchLogOpt, openSwitchLog, getClaudeVersion, safeEmail, errBrief }
+</code></pre>
+        </article>
+    </section>
+
+
+
+
+    
+    
+</div>
+
+<br class="clear">
+
+<footer>
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 16 2026 13:01:44 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+</footer>
+
+<script>prettyPrint();</script>
+<script src="scripts/polyfill.js"></script>
+<script src="scripts/linenumber.js"></script>
+
+
+
+</body>
+</html>

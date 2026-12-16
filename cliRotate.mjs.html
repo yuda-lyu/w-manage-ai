@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Namespaces</h3><ul><li><a href="WManageAi.html">WManageAi</a></li></ul><h3>Global</h3><ul><li><a href="global.html#acquireDirLock">acquireDirLock</a></li><li><a href="global.html#buildWatchTaskXml">buildWatchTaskXml</a></li><li><a href="global.html#captureClaude">captureClaude</a></li><li><a href="global.html#getActiveClaude">getActiveClaude</a></li><li><a href="global.html#getClaudePaths">getClaudePaths</a></li><li><a href="global.html#getCredInfo">getCredInfo</a></li><li><a href="global.html#getWatchClaude">getWatchClaude</a></li><li><a href="global.html#listClaude">listClaude</a></li><li><a href="global.html#listSlotDirs">listSlotDirs</a></li><li><a href="global.html#loginClaude">loginClaude</a></li><li><a href="global.html#normEmail">normEmail</a></li><li><a href="global.html#parseAutostartArgs">parseAutostartArgs</a></li><li><a href="global.html#parseRotateArgs">parseRotateArgs</a></li><li><a href="global.html#readJsonFile">readJsonFile</a></li><li><a href="global.html#readSlot">readSlot</a></li><li><a href="global.html#registerWatch">registerWatch</a></li><li><a href="global.html#resolveClaudeExe">resolveClaudeExe</a></li><li><a href="global.html#rotateClaude">rotateClaude</a></li><li><a href="global.html#runAutostartCli">runAutostartCli</a></li><li><a href="global.html#runListCli">runListCli</a></li><li><a href="global.html#runRotateCli">runRotateCli</a></li><li><a href="global.html#runSwitchCli">runSwitchCli</a></li><li><a href="global.html#startRotateClaude">startRotateClaude</a></li><li><a href="global.html#stopWatchClaude">stopWatchClaude</a></li><li><a href="global.html#stringifyLike">stringifyLike</a></li><li><a href="global.html#switchClaude">switchClaude</a></li><li><a href="global.html#withDirLocks">withDirLocks</a></li><li><a href="global.html#writeSlot">writeSlot</a></li><li><a href="global.html#writeTextAtomic">writeTextAtomic</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Namespaces</h3><ul><li><a href="WManageAi.html">WManageAi</a></li></ul><h3>Global</h3><ul><li><a href="global.html#acquireDirLock">acquireDirLock</a></li><li><a href="global.html#buildWatchTaskXml">buildWatchTaskXml</a></li><li><a href="global.html#captureClaude">captureClaude</a></li><li><a href="global.html#getActiveClaude">getActiveClaude</a></li><li><a href="global.html#getClaudePaths">getClaudePaths</a></li><li><a href="global.html#getClaudeVersion">getClaudeVersion</a></li><li><a href="global.html#getCredInfo">getCredInfo</a></li><li><a href="global.html#getWatchClaude">getWatchClaude</a></li><li><a href="global.html#listClaude">listClaude</a></li><li><a href="global.html#listSlotDirs">listSlotDirs</a></li><li><a href="global.html#loginClaude">loginClaude</a></li><li><a href="global.html#normEmail">normEmail</a></li><li><a href="global.html#openSwitchLog">openSwitchLog</a></li><li><a href="global.html#parseAutostartArgs">parseAutostartArgs</a></li><li><a href="global.html#parseRotateArgs">parseRotateArgs</a></li><li><a href="global.html#readJsonFile">readJsonFile</a></li><li><a href="global.html#readSlot">readSlot</a></li><li><a href="global.html#registerWatch">registerWatch</a></li><li><a href="global.html#resolveClaudeExe">resolveClaudeExe</a></li><li><a href="global.html#rotateClaude">rotateClaude</a></li><li><a href="global.html#runAutostartCli">runAutostartCli</a></li><li><a href="global.html#runListCli">runListCli</a></li><li><a href="global.html#runRotateCli">runRotateCli</a></li><li><a href="global.html#runSwitchCli">runSwitchCli</a></li><li><a href="global.html#startRotateClaude">startRotateClaude</a></li><li><a href="global.html#stopWatchClaude">stopWatchClaude</a></li><li><a href="global.html#stringifyLike">stringifyLike</a></li><li><a href="global.html#switchClaude">switchClaude</a></li><li><a href="global.html#withDirLocks">withDirLocks</a></li><li><a href="global.html#writeSlot">writeSlot</a></li><li><a href="global.html#writeTextAtomic">writeTextAtomic</a></li></ul>
     
 </nav>
 
@@ -48,6 +48,7 @@
             <pre class="prettyprint source linenums"><code>import WManageAi from './WManageAi.mjs'
 import { isEmail } from './claudeStore.mjs'
 import { MIN_ACCOUNTS } from './claudeMulti.mjs'
+import { SESSION_HINT } from './claudeSwitchLog.mjs'
 import { EXIT, fmtTime, makeEmit, parseFlags, toNum, toInt, singleHelp } from './cliCommon.mjs'
 
 
@@ -168,6 +169,13 @@ async function runRotateCli(args, env = {}) {
         return EXIT.usage
     }
     let emit = makeEmit({ out, logPath: cfg.log, now: env.now })
+    //emitResult, 印一次輪換之結果; 實際切換後另印一行提示(已開啟之session不能接續)
+    let emitResult = (r) => {
+        emit(toText(r, cfg.threshold))
+        if (r.action === 'switched') {
+            emit(SESSION_HINT)
+        }
+    }
     //helpSingle, 帳號不足之說明; 數字取輪換判定所用之帳號數(r.accounts), 不另取槽位數(清單過短時槽位可能足夠)
     let helpSingle = (r) => {
         if (cfg.emails !== null) {
@@ -212,7 +220,7 @@ async function runRotateCli(args, env = {}) {
     if (cfg.mode === 'once') {
         try {
             let r = await rotateClaude({ ...opt, emails: cfg.emails, threshold: cfg.threshold })
-            emit(toText(r, cfg.threshold))
+            emitResult(r)
             if (r.action === 'single') {
                 helpSingle(r)
             }
@@ -239,7 +247,7 @@ async function runRotateCli(args, env = {}) {
             logPath: cfg.log,
             ...(env.extra ?? {}),
             onResult: (r) => {
-                emit(toText(r, cfg.threshold))
+                emitResult(r)
                 if (first) {
                     first = false
                     if (r.action === 'single') {
@@ -295,7 +303,7 @@ export { parseRotateArgs, runRotateCli }
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 14 2026 16:16:38 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 16 2026 13:01:44 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

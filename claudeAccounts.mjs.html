@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Namespaces</h3><ul><li><a href="WManageAi.html">WManageAi</a></li></ul><h3>Global</h3><ul><li><a href="global.html#acquireDirLock">acquireDirLock</a></li><li><a href="global.html#buildWatchTaskXml">buildWatchTaskXml</a></li><li><a href="global.html#captureClaude">captureClaude</a></li><li><a href="global.html#getActiveClaude">getActiveClaude</a></li><li><a href="global.html#getClaudePaths">getClaudePaths</a></li><li><a href="global.html#getCredInfo">getCredInfo</a></li><li><a href="global.html#getWatchClaude">getWatchClaude</a></li><li><a href="global.html#listClaude">listClaude</a></li><li><a href="global.html#listSlotDirs">listSlotDirs</a></li><li><a href="global.html#loginClaude">loginClaude</a></li><li><a href="global.html#normEmail">normEmail</a></li><li><a href="global.html#parseAutostartArgs">parseAutostartArgs</a></li><li><a href="global.html#parseRotateArgs">parseRotateArgs</a></li><li><a href="global.html#readJsonFile">readJsonFile</a></li><li><a href="global.html#readSlot">readSlot</a></li><li><a href="global.html#registerWatch">registerWatch</a></li><li><a href="global.html#resolveClaudeExe">resolveClaudeExe</a></li><li><a href="global.html#rotateClaude">rotateClaude</a></li><li><a href="global.html#runAutostartCli">runAutostartCli</a></li><li><a href="global.html#runListCli">runListCli</a></li><li><a href="global.html#runRotateCli">runRotateCli</a></li><li><a href="global.html#runSwitchCli">runSwitchCli</a></li><li><a href="global.html#startRotateClaude">startRotateClaude</a></li><li><a href="global.html#stopWatchClaude">stopWatchClaude</a></li><li><a href="global.html#stringifyLike">stringifyLike</a></li><li><a href="global.html#switchClaude">switchClaude</a></li><li><a href="global.html#withDirLocks">withDirLocks</a></li><li><a href="global.html#writeSlot">writeSlot</a></li><li><a href="global.html#writeTextAtomic">writeTextAtomic</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Namespaces</h3><ul><li><a href="WManageAi.html">WManageAi</a></li></ul><h3>Global</h3><ul><li><a href="global.html#acquireDirLock">acquireDirLock</a></li><li><a href="global.html#buildWatchTaskXml">buildWatchTaskXml</a></li><li><a href="global.html#captureClaude">captureClaude</a></li><li><a href="global.html#getActiveClaude">getActiveClaude</a></li><li><a href="global.html#getClaudePaths">getClaudePaths</a></li><li><a href="global.html#getClaudeVersion">getClaudeVersion</a></li><li><a href="global.html#getCredInfo">getCredInfo</a></li><li><a href="global.html#getWatchClaude">getWatchClaude</a></li><li><a href="global.html#listClaude">listClaude</a></li><li><a href="global.html#listSlotDirs">listSlotDirs</a></li><li><a href="global.html#loginClaude">loginClaude</a></li><li><a href="global.html#normEmail">normEmail</a></li><li><a href="global.html#openSwitchLog">openSwitchLog</a></li><li><a href="global.html#parseAutostartArgs">parseAutostartArgs</a></li><li><a href="global.html#parseRotateArgs">parseRotateArgs</a></li><li><a href="global.html#readJsonFile">readJsonFile</a></li><li><a href="global.html#readSlot">readSlot</a></li><li><a href="global.html#registerWatch">registerWatch</a></li><li><a href="global.html#resolveClaudeExe">resolveClaudeExe</a></li><li><a href="global.html#rotateClaude">rotateClaude</a></li><li><a href="global.html#runAutostartCli">runAutostartCli</a></li><li><a href="global.html#runListCli">runListCli</a></li><li><a href="global.html#runRotateCli">runRotateCli</a></li><li><a href="global.html#runSwitchCli">runSwitchCli</a></li><li><a href="global.html#startRotateClaude">startRotateClaude</a></li><li><a href="global.html#stopWatchClaude">stopWatchClaude</a></li><li><a href="global.html#stringifyLike">stringifyLike</a></li><li><a href="global.html#switchClaude">switchClaude</a></li><li><a href="global.html#withDirLocks">withDirLocks</a></li><li><a href="global.html#writeSlot">writeSlot</a></li><li><a href="global.html#writeTextAtomic">writeTextAtomic</a></li></ul>
     
 </nav>
 
@@ -58,6 +58,7 @@ import { getClaudePaths, resolveClaudeExe } from './claudePaths.mjs'
 import { getQuota, pickWindows } from './claudeQuota.mjs'
 import { withDirLocks } from './dirLock.mjs'
 import { readJsonFile, writeTextAtomic, getCredInfo, normEmail, isEmail, slotDirOf, readSlot, writeSlot, listSlotDirs, stringifyLike } from './claudeStore.mjs'
+import { SESSION_HINT, readSwitchLogOpt, openSwitchLog, safeEmail } from './claudeSwitchLog.mjs'
 
 
 function runInherit(exe, args, env) {
@@ -302,9 +303,16 @@ async function getActiveClaude(opt) {
  *
  * 步驟(皆在Claude Code之憑證鎖與設定鎖內): 1.重讀使用中憑證並寫回其所屬槽位(保住最新輪替之refresh token) 2.原子寫入目標憑證 3.全域設定只替換oauthAccount 4.回讀核對
  *
+ * 切換後, 以原帳號開始而仍開啟之Claude Code互動session不能接續(Claude Code 2.1.346起), 要續用須/fork或開新session.
+ *
+ * 每次呼叫皆追加步驟日誌(預設&lt;slotsRoot>/_switch.log, 逾1MB改名為&lt;檔>.1): 開始(觸發來源、from -> to、本機Claude Code版本)、各步驟之成敗、警告、失敗時之錯誤類別與代碼、結束結果, 不含任何權杖; 寫不進時照常切換, warnings多一筆. 版本只在取鎖之前取得(上限5秒), 取不到記未知.
+ *
  * @param {String} email 輸入目標帳號email
  * @param {Object} [opt={}] 輸入設定物件, 見getClaudePaths
  * @param {String} [opt.expectFrom] 輸入預期之使用中帳號email, 給予時於鎖內核對, 不符即不切換並回傳changed為true, 供自動輪換避免蓋掉使用者剛做之切換
+ * @param {String|Boolean} [opt.switchLog] 輸入切換日誌之路徑, 給false為關閉, 非預期之輸入視為未給, 預設&lt;slotsRoot>/_switch.log
+ * @param {String} [opt.trigger='library'] 輸入觸發來源, 'manual'(手動)、'rotate-once'(輪換單次)、'rotate-watch'(輪換監看)或'library'(程式庫呼叫), 只記入日誌, 非預期之輸入視為未給, 預設'library'
+ * @param {String} [opt.claudeExe] 輸入claude執行檔, 只供取版本記入日誌, 見resolveClaudeExe; 給了而無效時版本記未知
  * @returns {Promise} 回傳Promise, resolve為{ from, to, already, changed, warnings }, reject為Error
  */
 async function switchClaude(email, opt) {
@@ -313,89 +321,133 @@ async function switchClaude(email, opt) {
     let expectFrom = rd.strict('expectFrom', '', isEmail, 'an email address')
     expectFrom = expectFrom === '' ? '' : normEmail(expectFrom)
     let p = getClaudePaths(opt)
+    let log = await openSwitchLog({ opt: readSwitchLogOpt(rd), slotsRoot: p.slotsRoot, to, funFrom: () => getActiveClaude(p) })
 
-    let target = await readSlot(slotDirOf(p.slotsRoot, to))
-    if (!target) {
-        throw new Error('target account not found in slots, please run login first')
-    }
-    let tInfo = getCredInfo(target.cred)
-    if (!tInfo.valid) {
-        throw new Error('target slot has invalid credentials, please run login again')
-    }
-    if (tInfo.refreshTokenExpiresAt &amp;&amp; tInfo.refreshTokenExpiresAt &lt;= Date.now()) {
-        throw new Error('target login has expired, please run login again')
-    }
-
-    let locks = [...p.credLocks, p.configLock]
-    let { result, compromised } = await withDirLocks(locks, async () => {
-        let warnings = []
-        let live = await readLive(p)
-        let from = ''
-
-        //核對使用中帳號仍為預期者, 不符即不動任何檔
-        if (expectFrom !== '') {
-            let cur = live.cred &amp;&amp; live.oauthAccount ? live.oauthAccount.emailAddress.trim().toLowerCase() : ''
-            if (cur !== expectFrom) {
-                return { from: cur, to, already: false, changed: true, warnings }
-            }
+    //step, 目前所在之步驟(失敗時寫入日誌); refused, 切換前拒絕之原因
+    let step = '讀取目標槽位'
+    let refused = ''
+    try {
+        let target = await readSlot(slotDirOf(p.slotsRoot, to))
+        if (!target) {
+            refused = '目標槽位不存在'
+            throw new Error('target account not found in slots, please run login first')
+        }
+        let tInfo = getCredInfo(target.cred)
+        if (!tInfo.valid) {
+            refused = '目標憑證無效'
+            throw new Error('target slot has invalid credentials, please run login again')
+        }
+        if (tInfo.refreshTokenExpiresAt &amp;&amp; tInfo.refreshTokenExpiresAt &lt;= Date.now()) {
+            refused = '目標登入已過期'
+            throw new Error('target login has expired, please run login again')
         }
 
-        //1.使用中之帳號寫回其槽位
-        if (live.cred) {
-            let liveInfo = getCredInfo(live.cred.json)
-            let slots = await readAllSlots(p.slotsRoot)
-            let own = slots.find((s) => sameAccount(liveInfo, live.oauthAccount, s))
-            let profileOk = live.oauthAccount &amp;&amp; (!liveInfo.accountUuid || !isestr(live.oauthAccount.accountUuid) || live.oauthAccount.accountUuid === liveInfo.accountUuid)
-            if (own) {
-                from = own.email
-                let oa = profileOk ? live.oauthAccount : own.oauthAccount
-                writeSlot(own.slotDir, { credText: live.cred.text, oauthAccount: oa, source: 'switch-out' })
+        step = '取得鎖'
+        let locks = [...p.credLocks, p.configLock]
+        let { result, compromised } = await withDirLocks(locks, async () => {
+            log.write('取得Claude Code之鎖: 成功')
+            step = '讀取使用中帳號'
+            let warnings = []
+            let warn = (w) => {
+                warnings.push(w)
+                log.write(`警告: ${w}`)
             }
-            else if (profileOk) {
-                from = normEmail(live.oauthAccount.emailAddress)
-                writeSlot(slotDirOf(p.slotsRoot, from), { credText: live.cred.text, oauthAccount: live.oauthAccount, source: 'switch-out' })
-                warnings.push('live account was not in slots, saved it automatically')
+            let live = await readLive(p)
+            let from = ''
+
+            //核對使用中帳號仍為預期者, 不符即不動任何檔
+            if (expectFrom !== '') {
+                let cur = live.cred &amp;&amp; live.oauthAccount ? live.oauthAccount.emailAddress.trim().toLowerCase() : ''
+                if (cur !== expectFrom) {
+                    log.write(`切換結束: 未切換(使用中帳號不符預期: 預期 ${expectFrom}, 現為 ${safeEmail(cur)})`)
+                    return { from: cur, to, already: false, changed: true, warnings }
+                }
+            }
+
+            //1.使用中之帳號寫回其槽位
+            step = '步驟1 寫回使用中帳號至槽位'
+            if (live.cred) {
+                let liveInfo = getCredInfo(live.cred.json)
+                let slots = await readAllSlots(p.slotsRoot)
+                let own = slots.find((s) => sameAccount(liveInfo, live.oauthAccount, s))
+                let profileOk = live.oauthAccount &amp;&amp; (!liveInfo.accountUuid || !isestr(live.oauthAccount.accountUuid) || live.oauthAccount.accountUuid === liveInfo.accountUuid)
+                if (own) {
+                    from = own.email
+                    let oa = profileOk ? live.oauthAccount : own.oauthAccount
+                    writeSlot(own.slotDir, { credText: live.cred.text, oauthAccount: oa, source: 'switch-out' })
+                }
+                else if (profileOk) {
+                    from = normEmail(live.oauthAccount.emailAddress)
+                    writeSlot(slotDirOf(p.slotsRoot, from), { credText: live.cred.text, oauthAccount: live.oauthAccount, source: 'switch-out' })
+                    warn('live account was not in slots, saved it automatically')
+                }
+                else {
+                    throw new Error('can not identify the live account, refuse to overwrite it; run capture or login first')
+                }
+                log.write(`${step}: 成功(${safeEmail(from)})`)
+                if (from === to) {
+                    log.write(`切換結束: 未切換(目前已是 ${to}, 其最新憑證已同步至槽位)`)
+                    return { from, to, already: true, changed: false, warnings }
+                }
             }
             else {
-                throw new Error('can not identify the live account, refuse to overwrite it; run capture or login first')
+                log.write(`${step}: 略過(無使用中憑證)`)
+                warn('no live credentials, nothing saved before switching')
             }
-            if (from === to) {
-                return { from, to, already: true, changed: false, warnings }
+
+            //2.寫入目標憑證(原文照寫)
+            step = '步驟2 寫入目標憑證'
+            writeTextAtomic(p.credPath, target.credText)
+            log.write(`${step}: 成功`)
+
+            //3.全域設定只替換oauthAccount
+            step = '步驟3 備份並替換全域設定之oauthAccount'
+            if (live.gc) {
+                backupGlobalConfig(p.slotsRoot, live.gc.text)
+                let json = live.gc.json
+                json.oauthAccount = target.oauthAccount
+                writeTextAtomic(p.globalConfigPath, stringifyLike(live.gc.text, json))
+                log.write(`${step}: 成功`)
             }
-        }
-        else {
-            warnings.push('no live credentials, nothing saved before switching')
-        }
+            else {
+                log.write(`${step}: 略過(找不到全域設定)`)
+                warn('global config not found, oauthAccount not written')
+            }
 
-        //2.寫入目標憑證(原文照寫)
-        writeTextAtomic(p.credPath, target.credText)
-
-        //3.全域設定只替換oauthAccount
-        if (live.gc) {
-            backupGlobalConfig(p.slotsRoot, live.gc.text)
-            let json = live.gc.json
-            json.oauthAccount = target.oauthAccount
-            writeTextAtomic(p.globalConfigPath, stringifyLike(live.gc.text, json))
+            //4.回讀核對
+            step = '步驟4 回讀核對'
+            let after = await readLive(p)
+            let aInfo = after.cred ? getCredInfo(after.cred.json) : null
+            if (!aInfo || (tInfo.accountUuid &amp;&amp; aInfo.accountUuid !== tInfo.accountUuid) || (!tInfo.accountUuid &amp;&amp; after.cred.text !== target.credText)) {
+                throw new Error('verify failed: live credentials are not the target account after writing')
+            }
+            log.write(`${step}: 成功`)
+            if (live.gc &amp;&amp; (!after.oauthAccount || after.oauthAccount.emailAddress.toLowerCase() !== to)) {
+                warn('verify: global config oauthAccount is not the target account')
+            }
+            log.write(`切換結束: 已切換 ${safeEmail(from)} -> ${to}`)
+            log.write(SESSION_HINT)
+            return { from, to, already: false, changed: false, warnings }
+        })
+        if (compromised.length > 0) {
+            let w = `lock taken over while held: ${compromised.join(', ')}`
+            result.warnings.push(w)
+            log.write(`警告: ${w}`)
         }
-        else {
-            warnings.push('global config not found, oauthAccount not written')
+        if (log.errorCode() !== '') {
+            result.warnings.push(`switch log not written (code ${log.errorCode()})`)
         }
-
-        //4.回讀核對
-        let after = await readLive(p)
-        let aInfo = after.cred ? getCredInfo(after.cred.json) : null
-        if (!aInfo || (tInfo.accountUuid &amp;&amp; aInfo.accountUuid !== tInfo.accountUuid) || (!tInfo.accountUuid &amp;&amp; after.cred.text !== target.credText)) {
-            throw new Error('verify failed: live credentials are not the target account after writing')
-        }
-        if (live.gc &amp;&amp; (!after.oauthAccount || after.oauthAccount.emailAddress.toLowerCase() !== to)) {
-            warnings.push('verify: global config oauthAccount is not the target account')
-        }
-        return { from, to, already: false, changed: false, warnings }
-    })
-    if (compromised.length > 0) {
-        result.warnings.push(`lock taken over while held: ${compromised.join(', ')}`)
+        return result
     }
-    return result
+    catch (err) {
+        if (refused !== '') {
+            log.write(`切換結束: 未切換(${refused})`)
+        }
+        else {
+            log.failure(step, err)
+        }
+        throw err
+    }
 }
 
 
@@ -414,7 +466,7 @@ export { loginClaude, captureClaude, listClaude, getActiveClaude, switchClaude, 
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 14 2026 16:16:38 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 16 2026 13:01:44 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
