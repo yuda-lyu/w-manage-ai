@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    
+    <meta charset="utf-8">
+    <title>WManageAiEvent.mjs - Documentation</title>
+    
+    
+    <script src="scripts/prettify/prettify.js"></script>
+    <script src="scripts/prettify/lang-css.js"></script>
+    <!--[if lt IE 9]>
+      <script src="//html5shiv.googlecode.com/svn/trunk/html5.js"></script>
+    <![endif]-->
+    <link type="text/css" rel="stylesheet" href="styles/prettify.css">
+    <link type="text/css" rel="stylesheet" href="styles/jsdoc.css">
+    <script src="scripts/nav.js" defer></script>
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body>
+
+<input type="checkbox" id="nav-trigger" class="nav-trigger" />
+<label for="nav-trigger" class="navicon-button x">
+  <div class="navicon"></div>
+</label>
+
+<label for="nav-trigger" class="overlay"></label>
+
+<nav >
+    
+    
+    <h2><a href="index.html">Home</a></h2><h3>Namespaces</h3><ul><li><a href="WManageAi.html">WManageAi</a></li><li><a href="WManageAiEvent.html">WManageAiEvent</a></li></ul><h3>Global</h3><ul><li><a href="global.html#ackEvent">ackEvent</a></li><li><a href="global.html#ackInbox">ackInbox</a></li><li><a href="global.html#acquireDirLock">acquireDirLock</a></li><li><a href="global.html#acquireTargetLock">acquireTargetLock</a></li><li><a href="global.html#buildEvent">buildEvent</a></li><li><a href="global.html#buildWatchTaskXml">buildWatchTaskXml</a></li><li><a href="global.html#captureClaude">captureClaude</a></li><li><a href="global.html#cleanDone">cleanDone</a></li><li><a href="global.html#dueEvents">dueEvents</a></li><li><a href="global.html#ensureEventHub">ensureEventHub</a></li><li><a href="global.html#ensureEventToken">ensureEventToken</a></li><li><a href="global.html#eventSend">eventSend</a></li><li><a href="global.html#formatHookSummary">formatHookSummary</a></li><li><a href="global.html#getActiveClaude">getActiveClaude</a></li><li><a href="global.html#getClaudePaths">getClaudePaths</a></li><li><a href="global.html#getClaudeVersion">getClaudeVersion</a></li><li><a href="global.html#getCredInfo">getCredInfo</a></li><li><a href="global.html#getEventHookConfig">getEventHookConfig</a></li><li><a href="global.html#getEventPaths">getEventPaths</a></li><li><a href="global.html#getEventPort">getEventPort</a></li><li><a href="global.html#getWatchClaude">getWatchClaude</a></li><li><a href="global.html#listClaude">listClaude</a></li><li><a href="global.html#listSlotDirs">listSlotDirs</a></li><li><a href="global.html#loginClaude">loginClaude</a></li><li><a href="global.html#normEmail">normEmail</a></li><li><a href="global.html#openReceiver">openReceiver</a></li><li><a href="global.html#openSwitchLog">openSwitchLog</a></li><li><a href="global.html#parseAutostartArgs">parseAutostartArgs</a></li><li><a href="global.html#parseRotateArgs">parseRotateArgs</a></li><li><a href="global.html#probeHub">probeHub</a></li><li><a href="global.html#readEventToken">readEventToken</a></li><li><a href="global.html#readJsonFile">readJsonFile</a></li><li><a href="global.html#readSlot">readSlot</a></li><li><a href="global.html#registerWatch">registerWatch</a></li><li><a href="global.html#resolveClaudeExe">resolveClaudeExe</a></li><li><a href="global.html#rotateClaude">rotateClaude</a></li><li><a href="global.html#runAckCli">runAckCli</a></li><li><a href="global.html#runAutostartCli">runAutostartCli</a></li><li><a href="global.html#runHook">runHook</a></li><li><a href="global.html#runHookConfigCli">runHookConfigCli</a></li><li><a href="global.html#runHubCli">runHubCli</a></li><li><a href="global.html#runListCli">runListCli</a></li><li><a href="global.html#runRotateCli">runRotateCli</a></li><li><a href="global.html#runSendCli">runSendCli</a></li><li><a href="global.html#runStreamCli">runStreamCli</a></li><li><a href="global.html#runSwitchCli">runSwitchCli</a></li><li><a href="global.html#runWaitCli">runWaitCli</a></li><li><a href="global.html#startEventHub">startEventHub</a></li><li><a href="global.html#startRotateClaude">startRotateClaude</a></li><li><a href="global.html#stopWatchClaude">stopWatchClaude</a></li><li><a href="global.html#streamEvent">streamEvent</a></li><li><a href="global.html#stringifyLike">stringifyLike</a></li><li><a href="global.html#switchClaude">switchClaude</a></li><li><a href="global.html#waitEvent">waitEvent</a></li><li><a href="global.html#withDirLocks">withDirLocks</a></li><li><a href="global.html#writeSlot">writeSlot</a></li><li><a href="global.html#writeTextAtomic">writeTextAtomic</a></li></ul>
+    
+</nav>
+
+<div id="main">
+    
+    <h1 class="page-title">WManageAiEvent.mjs</h1>
+    
+
+    
+
+
+
+    
+    <section>
+        <article>
+            <pre class="prettyprint source linenums"><code>import { getEventPaths } from './eventCommon.mjs'
+import { startEventHub, ensureEventHub } from './eventHub.mjs'
+import { eventSend } from './eventSend.mjs'
+import { waitEvent, streamEvent, ackEvent } from './eventWait.mjs'
+import { runHook, getEventHookConfig } from './eventHook.mjs'
+
+
+/**
+ * 本機事件通知(中樞、發布、接收、Stop hook叫醒)
+ *
+ * 與WManageAi分開匯出(以 w-manage-ai/src/WManageAiEvent.mjs 匯入): 本命名空間經w-pubsub依賴MQTT與LevelDB原生模組, 無法併入WManageAi之預建UMD bundle
+ * (dist/w-manage-ai.umd.js; 併入後bundle自165 KB增至約770 KB, 且其內之網路與資料庫函數於bundle內無法執行), 故不經WManageAi.mjs匯出
+ *
+ * @namespace WManageAiEvent
+ */
+let WManageAiEvent = {
+    getEventPaths,
+    startEventHub,
+    ensureEventHub,
+    eventSend,
+    waitEvent,
+    streamEvent,
+    ackEvent,
+    runHook,
+    getEventHookConfig,
+}
+
+
+export default WManageAiEvent
+</code></pre>
+        </article>
+    </section>
+
+
+
+
+    
+    
+</div>
+
+<br class="clear">
+
+<footer>
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 17 2026 13:43:58 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+</footer>
+
+<script>prettyPrint();</script>
+<script src="scripts/polyfill.js"></script>
+<script src="scripts/linenumber.js"></script>
+
+
+
+</body>
+</html>

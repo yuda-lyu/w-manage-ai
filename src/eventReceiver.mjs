@@ -1,0 +1,98 @@
+import WPubsubClient from 'w-pubsub/src/WPubsubClient.mjs'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
+import isfun from 'wsemi/src/isfun.mjs'
+import { HOST, TARGET_ALL, TOPIC_PREFIX, getEventPaths, getEventPort, readEventToken, chkTarget, isEventShape } from './eventCommon.mjs'
+import { writeInbox } from './eventInbox.mjs'
+import { withTimeout, clearBounded, isConnRefused, isAuthRefused, hubDownError } from './eventClient.mjs'
+
+
+/**
+ * 開啟接收端(eventWait與eventStream共用): 以固定clientId(event-<對象名>)之持久session連線, 訂閱event/<對象名>與event/_all(QoS 1);
+ * 每則事件先寫入收件匣(暫存名再改名)成功後才向中樞確認(寫入失敗者不確認, 由中樞於重連後重送); 已在收件匣或_done/者不再通知
+ *
+ * 不自動啟動中樞: 中樞不可連者reject(code為HUB_UNREACHABLE)
+ *
+ * @param {String} target 輸入對象名(不可為_all)
+ * @param {Object} [opt={}] 輸入設定物件
+ * @param {Number} [opt.port=8717] 輸入中樞埠
+ * @param {String} [opt.eventRoot] 輸入事件根目錄
+ * @param {Number} [opt.connectTimeoutMs=5000] 輸入連線並完成訂閱之逾時毫秒數
+ * @param {Number} [opt.timeReconnect=2000] 輸入斷線重連間隔毫秒數(含處理失敗後之重送等待)
+ * @param {Function} [opt.onNew] 輸入新事件寫入收件匣後之通知函數(ev) => void
+ * @param {Function} [opt.log] 輸入記錄函數(line) => void
+ * @returns {Promise} 回傳Promise, resolve為{ stop() }, reject為EventError
+ */
+async function openReceiver(target, opt = {}) {
+    chkTarget(target)
+    let rd = getOptReader('w-manage-ai openReceiver', opt)
+    let connectTimeoutMs = rd.int('connectTimeoutMs', 5000, { use: 'timer', min: 1 }, 'a positive integer of milliseconds')
+    let timeReconnect = rd.int('timeReconnect', 2000, { use: 'timer', min: 1 }, 'a positive integer of milliseconds')
+    let onNew = rd.strict('onNew', () => {}, isfun, 'a function')
+    let log = rd.strict('log', () => {}, isfun, 'a function')
+    let port = getEventPort(opt)
+    let paths = getEventPaths(opt)
+
+    let token = readEventToken(paths)
+    if (token === '') {
+        throw hubDownError('(此事件根目錄尚未啟動過中樞)')
+    }
+
+    let wpc = new WPubsubClient({
+        url: `mqtt://${HOST}`,
+        port,
+        token,
+        clientId: `event-${target}`,
+        timeReconnect,
+        handleMessage: ({ topic, message }) => {
+            //無效之訊息重送亦不會變合法: 記錄後確認(丟棄)
+            let okTopic = topic === `${TOPIC_PREFIX}${target}` || topic === `${TOPIC_PREFIX}${TARGET_ALL}`
+            if (!okTopic || !isEventShape(message) || (message.target !== target && message.target !== TARGET_ALL)) {
+                log('receive-drop: 無效之事件訊息')
+                return
+            }
+            //先寫入收件匣, 成功才返回(返回後才向中樞確認); 失敗則拋出, 不確認, 中樞於重連後重送
+            let r = writeInbox(paths, target, message)
+            if (r === 'new') {
+                try {
+                    onNew(message)
+                }
+                catch (err) {
+                    log('receive-notify-failed') //通知端出錯不影響確認(事件已在收件匣)
+                }
+            }
+        },
+    })
+
+    let failNow = null
+    let pmFail = new Promise((resolve, reject) => {
+        failNow = reject
+    })
+    wpc.on('error', (err) => {
+        if (isAuthRefused(err)) {
+            failNow(hubDownError('(憑證不符, 該埠上非本事件根目錄之中樞)'))
+        }
+        else if (isConnRefused(err)) {
+            failNow(hubDownError())
+        }
+        else {
+            log(`receive-error: ${err && err.code ? err.code : 'unknown'}`)
+        }
+    })
+
+    try {
+        await Promise.race([
+            withTimeout(wpc.subscribe([`${TOPIC_PREFIX}${target}`, `${TOPIC_PREFIX}${TARGET_ALL}`], 1), connectTimeoutMs, () => hubDownError('(連線逾時)')),
+            pmFail,
+        ])
+    }
+    catch (err) {
+        pmFail.catch(() => {})
+        await clearBounded(wpc)
+        throw err
+    }
+    pmFail.catch(() => {}) //上線後之連線錯誤由重連處理, 不再中止
+    return { stop: () => clearBounded(wpc) }
+}
+
+
+export { openReceiver }

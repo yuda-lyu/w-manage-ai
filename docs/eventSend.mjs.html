@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    
+    <meta charset="utf-8">
+    <title>eventSend.mjs - Documentation</title>
+    
+    
+    <script src="scripts/prettify/prettify.js"></script>
+    <script src="scripts/prettify/lang-css.js"></script>
+    <!--[if lt IE 9]>
+      <script src="//html5shiv.googlecode.com/svn/trunk/html5.js"></script>
+    <![endif]-->
+    <link type="text/css" rel="stylesheet" href="styles/prettify.css">
+    <link type="text/css" rel="stylesheet" href="styles/jsdoc.css">
+    <script src="scripts/nav.js" defer></script>
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body>
+
+<input type="checkbox" id="nav-trigger" class="nav-trigger" />
+<label for="nav-trigger" class="navicon-button x">
+  <div class="navicon"></div>
+</label>
+
+<label for="nav-trigger" class="overlay"></label>
+
+<nav >
+    
+    
+    <h2><a href="index.html">Home</a></h2><h3>Namespaces</h3><ul><li><a href="WManageAi.html">WManageAi</a></li><li><a href="WManageAiEvent.html">WManageAiEvent</a></li></ul><h3>Global</h3><ul><li><a href="global.html#ackEvent">ackEvent</a></li><li><a href="global.html#ackInbox">ackInbox</a></li><li><a href="global.html#acquireDirLock">acquireDirLock</a></li><li><a href="global.html#acquireTargetLock">acquireTargetLock</a></li><li><a href="global.html#buildEvent">buildEvent</a></li><li><a href="global.html#buildWatchTaskXml">buildWatchTaskXml</a></li><li><a href="global.html#captureClaude">captureClaude</a></li><li><a href="global.html#cleanDone">cleanDone</a></li><li><a href="global.html#dueEvents">dueEvents</a></li><li><a href="global.html#ensureEventHub">ensureEventHub</a></li><li><a href="global.html#ensureEventToken">ensureEventToken</a></li><li><a href="global.html#eventSend">eventSend</a></li><li><a href="global.html#formatHookSummary">formatHookSummary</a></li><li><a href="global.html#getActiveClaude">getActiveClaude</a></li><li><a href="global.html#getClaudePaths">getClaudePaths</a></li><li><a href="global.html#getClaudeVersion">getClaudeVersion</a></li><li><a href="global.html#getCredInfo">getCredInfo</a></li><li><a href="global.html#getEventHookConfig">getEventHookConfig</a></li><li><a href="global.html#getEventPaths">getEventPaths</a></li><li><a href="global.html#getEventPort">getEventPort</a></li><li><a href="global.html#getWatchClaude">getWatchClaude</a></li><li><a href="global.html#listClaude">listClaude</a></li><li><a href="global.html#listSlotDirs">listSlotDirs</a></li><li><a href="global.html#loginClaude">loginClaude</a></li><li><a href="global.html#normEmail">normEmail</a></li><li><a href="global.html#openReceiver">openReceiver</a></li><li><a href="global.html#openSwitchLog">openSwitchLog</a></li><li><a href="global.html#parseAutostartArgs">parseAutostartArgs</a></li><li><a href="global.html#parseRotateArgs">parseRotateArgs</a></li><li><a href="global.html#probeHub">probeHub</a></li><li><a href="global.html#readEventToken">readEventToken</a></li><li><a href="global.html#readJsonFile">readJsonFile</a></li><li><a href="global.html#readSlot">readSlot</a></li><li><a href="global.html#registerWatch">registerWatch</a></li><li><a href="global.html#resolveClaudeExe">resolveClaudeExe</a></li><li><a href="global.html#rotateClaude">rotateClaude</a></li><li><a href="global.html#runAckCli">runAckCli</a></li><li><a href="global.html#runAutostartCli">runAutostartCli</a></li><li><a href="global.html#runHook">runHook</a></li><li><a href="global.html#runHookConfigCli">runHookConfigCli</a></li><li><a href="global.html#runHubCli">runHubCli</a></li><li><a href="global.html#runListCli">runListCli</a></li><li><a href="global.html#runRotateCli">runRotateCli</a></li><li><a href="global.html#runSendCli">runSendCli</a></li><li><a href="global.html#runStreamCli">runStreamCli</a></li><li><a href="global.html#runSwitchCli">runSwitchCli</a></li><li><a href="global.html#runWaitCli">runWaitCli</a></li><li><a href="global.html#startEventHub">startEventHub</a></li><li><a href="global.html#startRotateClaude">startRotateClaude</a></li><li><a href="global.html#stopWatchClaude">stopWatchClaude</a></li><li><a href="global.html#streamEvent">streamEvent</a></li><li><a href="global.html#stringifyLike">stringifyLike</a></li><li><a href="global.html#switchClaude">switchClaude</a></li><li><a href="global.html#waitEvent">waitEvent</a></li><li><a href="global.html#withDirLocks">withDirLocks</a></li><li><a href="global.html#writeSlot">writeSlot</a></li><li><a href="global.html#writeTextAtomic">writeTextAtomic</a></li></ul>
+    
+</nav>
+
+<div id="main">
+    
+    <h1 class="page-title">eventSend.mjs</h1>
+    
+
+    
+
+
+
+    
+    <section>
+        <article>
+            <pre class="prettyprint source linenums"><code>import WPubsubClient from 'w-pubsub/src/WPubsubClient.mjs'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
+import isfun from 'wsemi/src/isfun.mjs'
+import { HOST, TOPIC_PREFIX, TOPIC_TIMER, EventError, getEventPaths, getEventPort, readEventToken, buildEvent } from './eventCommon.mjs'
+import { withTimeout, clearBounded, isConnRefused, isAuthRefused, hubDownError } from './eventClient.mjs'
+
+
+//toDueMs, 排程時間(ISO字串、Date或毫秒)轉毫秒; 無法解析者拋EVENT_INVALID
+function toDueMs(at) {
+    let t = null
+    if (typeof at === 'number') {
+        t = at
+    }
+    else if (at instanceof Date) {
+        t = at.getTime()
+    }
+    else if (typeof at === 'string' &amp;&amp; /^\d{4}-\d{2}-\d{2}T/.test(at)) {
+        t = Date.parse(at)
+    }
+    if (!Number.isFinite(t)) {
+        throw new EventError('EVENT_INVALID', 'at須為ISO 8601時間(如2026-12-17T10:00:00+08:00)、Date或毫秒時間戳')
+    }
+    return t
+}
+
+
+/**
+ * 發布一則事件至本機中樞(QoS 1): 收到中樞確認(PUBACK)才resolve; 逾時(預設5秒)reject且不重試, 逾時之發布不視為成功
+ *
+ * 不自動啟動中樞: 中樞不可連者reject(code為HUB_UNREACHABLE), 訊息指向 node eventHub.mjs --ensure
+ * 排程(at或afterMin)之事件先送至中樞之計時服務, 到期時由中樞發布(time為實際發布時間); at已過者視同立即發布
+ *
+ * @param {Object} msg 輸入事件{ id, target, type, source, content, meta, at, afterMin }; id選用(預設隨機UUID; 自給者須英數起首, 其後英數、底線、連字號, 共1至128字元; 同id重送接收端只通知一次); target為對象名或_all(廣播); content為字串, 上限16 KiB; at與afterMin擇一(皆省略為立即發布)
+ * @param {Object} [opt={}] 輸入設定物件
+ * @param {Number} [opt.port=8717] 輸入中樞埠
+ * @param {String} [opt.eventRoot] 輸入事件根目錄
+ * @param {Number} [opt.timeoutMs=5000] 輸入等候中樞確認之毫秒數
+ * @param {Function} [opt.now] 輸入取現在毫秒時間之函數
+ * @returns {Promise} 回傳Promise, resolve為{ id, target, type, timed, dueAt }(timed為是否交由中樞排程, dueAt為排程毫秒時間, 立即發布者為0), reject為EventError
+ */
+async function eventSend(msg, opt = {}) {
+    let rd = getOptReader('w-manage-ai eventSend', opt)
+    let timeoutMs = rd.int('timeoutMs', 5000, { use: 'timer', min: 1 }, 'a positive integer of milliseconds')
+    let now = rd.strict('now', Date.now, isfun, 'a function')
+    let port = getEventPort(opt)
+    let paths = getEventPaths(opt)
+
+    //排程參數
+    let { at, afterMin } = msg ?? {}
+    if (at !== undefined &amp;&amp; afterMin !== undefined) {
+        throw new EventError('EVENT_INVALID', 'at與afterMin不可並用')
+    }
+    let dueAt = 0
+    if (at !== undefined) {
+        dueAt = toDueMs(at)
+    }
+    else if (afterMin !== undefined) {
+        if (typeof afterMin !== 'number' || !Number.isFinite(afterMin) || afterMin &lt;= 0 || afterMin > 525600) {
+            throw new EventError('EVENT_INVALID', 'afterMin須為大於0且不超過525600(一年)之數字(分鐘)')
+        }
+        dueAt = now() + Math.round(afterMin * 60000)
+    }
+    let timed = dueAt > now()
+    let ev = buildEvent(msg)
+
+    let token = readEventToken(paths)
+    if (token === '') {
+        throw hubDownError('(此事件根目錄尚未啟動過中樞)')
+    }
+
+    let wpc = new WPubsubClient({ url: `mqtt://${HOST}`, port, token, timeReconnect: 500 })
+    let failNow = null
+    let pmFail = new Promise((resolve, reject) => {
+        failNow = reject
+    })
+    wpc.on('error', (err) => {
+        if (isAuthRefused(err)) {
+            failNow(hubDownError('(憑證不符, 該埠上非本事件根目錄之中樞)'))
+        }
+        else if (isConnRefused(err)) {
+            failNow(hubDownError())
+        }
+    })
+    try {
+        let topic = `${TOPIC_PREFIX}${ev.target}`
+        let payload = ev
+        if (timed) {
+            topic = TOPIC_TIMER
+            payload = { kind: 'timer', dueAt, event: ev }
+        }
+        else {
+            ev.time = new Date(now()).toISOString()
+        }
+        await Promise.race([
+            withTimeout(wpc.publish(topic, payload, 1), timeoutMs, () => new EventError('HUB_TIMEOUT', `中樞逾${Math.round(timeoutMs / 100) / 10}秒未確認收到, 事件未視為已送出`)),
+            pmFail,
+        ])
+        return { id: ev.id, target: ev.target, type: ev.type, timed, dueAt: timed ? dueAt : 0 }
+    }
+    catch (err) {
+        if (err instanceof EventError) {
+            throw err
+        }
+        throw new EventError('HUB_TIMEOUT', `發布失敗(${typeof err === 'string' ? err : (err &amp;&amp; err.message) || 'unknown'}), 事件未視為已送出`)
+    }
+    finally {
+        pmFail.catch(() => {})
+        await clearBounded(wpc)
+    }
+}
+
+
+export { eventSend }
+</code></pre>
+        </article>
+    </section>
+
+
+
+
+    
+    
+</div>
+
+<br class="clear">
+
+<footer>
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 17 2026 13:43:58 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+</footer>
+
+<script>prettyPrint();</script>
+<script src="scripts/polyfill.js"></script>
+<script src="scripts/linenumber.js"></script>
+
+
+
+</body>
+</html>

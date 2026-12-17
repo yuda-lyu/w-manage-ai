@@ -35,3 +35,14 @@
 - **測試陷阱**:以「第幾次讀取」決定替身何時生效之寫法,改版增減讀取次數即失準(對舊版更不同);改以事件旗標(如「目標憑證改名之後」)切換.
 - **鎖內子行程**:版本取得放在取鎖之前;持有 Claude Code 之資料夾鎖期間起子行程,會拉長他方之等待.以包住 `child_process.spawn` 並記錄當時鎖是否持有之案守住.
 - **mutcheck**:改切換路徑時一律加 `--bail`——不加者,把切換改壞之變異使監看類測試逐案等 20 秒事件,整批逾時(每個約 50 秒且記為 timeout);加 `--bail` 後每個約 4 秒.取版本之上限與寬限以假時鐘(`mock.timers` 只假 `setTimeout`)驗恰為 5000、500 毫秒;行程是否被拖住以 `process.getActiveResourcesInfo()` 之 `Timeout` 數驗,基準須於第一個 `await` 之後取(mocha 於該時點才建案之逾時計時器).
+
+## 四、本機事件通知(2026-12-17)
+
+- **傳輸與語意(w-pubsub 1.0.107)**:以 `w-pubsub/src/WPubsubServer.mjs`、`WPubsubClient.mjs` 深層匯入(不經其入口).`handleMessage` 要有固定 `clientId` 才有持久 session 與「處理成功才確認、失敗重連後重送」之語意;持久 session 於**首次訂閱**時才建立,之前發布者無人接收.接收端離線時事件留在中樞,**須接收端在線(或事後重連)才落入收件匣**——測試常犯:`waitEvent` 收到第一則就關接收端,其後事件只在中樞排隊,斷言收件匣即逾時(本輪兩案踩到,改以 `openReceiver` 保持在線至全數到齊).
+- **事件函式不併入預建 bundle**:併入 `WManageAi.mjs` 使 UMD 由 165 KB 增至 772 KB,載入即失敗(`Node.js net module not supported`、`LEVEL_ITERATOR_NOT_OPEN`);改獨立之 `src/WManageAiEvent.mjs`.若要在主入口匯出,須由建置端將 w-pubsub 與其原生相依設為外部.
+- **Stop hook 之行為(Claude Code 2.1.351 實測)**:`asyncRewake: true` 之 hook 每回合結束起一個新行程,離開碼 2 叫醒並以 stderr 為系統提醒;`CLAUDE_CODE_SESSION_ATTENDED` 於互動為 `1`、`claude -p` 為 `0`,`CLAUDE_CODE_ENTRYPOINT` 由 VS Code 外掛內起之 `claude -p` 繼承為 `claude-vscode` 而不可靠;hook 之 stdin JSON 鍵於 `-p` 與互動相同,故不能以它分辨.連續 11 次叫醒皆成功,文件所稱之連續上限(`decision:block` 之 8 次)未見於 `asyncRewake`.**hook 行程於 session 被強制結束時可成孤兒**(持對象鎖至其逾時),實測一例於手動核對行程清單時才發現——真實 Claude 實測後務必列行程核對並以 PID 結束自己起的.
+- **真實 Claude 實測作法**:互動 session 以 ConPTY 驅動(送字元、讀螢幕),設定片段取自 `eventHookConfig.mjs` 之輸出;每輪記延遲、權限提示數與 `/cost`;`claude -p` 另以繼承環境與乾淨環境各跑一次;中樞與 Claude 皆以 `taskkill /F /T /PID` 結束並回驗(自 node 呼叫須 `spawnSync('taskkill.exe', …)`,寫成 `cmd //c` 是 Git Bash 之寫法,於 node 內無效).
+- **Windows 測試陷阱**:①「埠被占用」之夾具以 `net.createServer()` 占埠,連入之 socket 無人讀取而永不關閉,`server.close()` 懸置至測試逾時——須追蹤並 `destroy()` 各 socket 再 `close()`(被測物本身 6 秒即離開碼 1,不是產品缺陷);②被結束之中樞之檔案控制代碼可能晚釋放,夾具 `rmSync` 須 `maxRetries: 20, retryDelay: 250`;③第二個中樞啟動失敗時 `server.clear()` 可能久不返回,以 `Promise.race` 加 5 秒保底,故失敗者約 5～7 秒才退出;中樞不可連之命令列各約 6 秒(`clearBounded` 至多 3 秒).
+- **自審發現**:`ackInbox` 以改名移入 `_done/`,改名不改修改時間,「保留 7 天」若以修改時間計則自事件寫入起算,久未確認之事件確認後即被下次清除;改為確認時 `utimesSync`,並以「收件匣內放 10 天才確認」之案守住(原有保留測試於確認後才手動設修改時間,看不到此缺陷).
+- **變異檢查(本功能 10 個 src 檔,候選共 2876 個,分三批抽樣 150/14/12)之作法**:①機器 CPU 常年偏高,一律 `--cpu-max 0`;②`--rerun` 不沿用原跑之 `--default-fns`,原跑帶 `--default-fns int:1` 之變異重跑時顯示 `gone`(對不上),須對該行以同旗標重新產生(`--files … --at <檔:行> --default-fns int:1 --ops default-change`);③變異期間不得改 `src/` 與被選之測試;④摘要之 `lingered` 為 mocha 跑完不退出——來自上游 w-pubsub `waitOnline` 之 201 秒計時器(`parallel` 下無礙),本套件之 5/8 秒保底計時器已改 `clearBounded` 即清;⑤預設值之變異可被上游吸收而為等價(`timeReconnect` 之預設 2000 改 0,上游對無效值改用其預設 2000);⑥去掉 `await` 之存活者先想「返回時資源是否已釋放」之案(`process.getActiveResourcesInfo()` 之 TCP handle 數於返回時不多於呼叫前)可殺,不必先判等價.
+- **工具使用**:執行主控之工具前先讀檔頭用法,不以 `--help` 試:部分工具不認得 `--help` 而直接跑完整盤點(本輪一次,數分鐘,已停止);腳本內路徑不入公開庫(驅動腳本只放 `./tmp/`).

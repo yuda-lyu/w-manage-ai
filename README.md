@@ -9,17 +9,19 @@ A tool for managing multiple AI subscription accounts: login, switching, and aut
 [![jsdelivr download](https://img.shields.io/jsdelivr/npm/hm/w-manage-ai.svg)](https://www.jsdelivr.com/package/npm/w-manage-ai)
 
 ## 定位
-管理多個AI訂閱帳號之登入、切換與依額度自動輪換
+管理多個AI訂閱帳號之登入、切換與依額度自動輪換;另含本機事件通知(中樞、發布、接收,並以 Stop hook 叫醒閒置中之互動 Claude Code,見〈事件通知(本機)〉)
 
 ## 何時用 / 不適用
 - 適用:同一台電腦有多個 Claude 訂閱帳號,要預先登入各帳號並存成槽位,之後一行指令切換 Claude Code(含 VS Code 外掛)使用中之帳號.
 - 適用:要在使用中帳號之額度(5 小時、7 天視窗)用盡時,自動換到清單中下一個仍有額度之帳號(單次檢查供排程呼叫,或常駐定時檢查);預設門檻 99.5%,不給 `emails` 即取全部槽位.
 - 適用:要查目前使用中之帳號與各槽位之登入期限、各帳號可否切換(`switchable`)與額度,而不印出任何權杖.
 - 適用:要開機後常駐監看(Windows 工作排程器,本套件只產 XML 與唯讀查詢,不自行註冊).
+- 適用:要讓本機之程式、排程或另一個 session 對某個互動中之 Claude Code session 發出事件,並在它閒置時叫醒它處理(本機 MQTT 中樞,只綁 127.0.0.1,見〈事件通知(本機)〉).
 - 前提:切換與輪換至少要登入 2 個帳號;不足 2 個時各函數與指令皆不動作並說明(輪換回傳 `action: 'single'`,指令離開碼 4).
 - 不適用:要讓已開啟之 Claude Code session 不中斷地改用另一帳號(自 Claude Code 2.1.346 起不能,見〈切換後已開啟之 session〉).
 - 不適用:派發 AI 任務、多家遞補、查詢額度本身,請用 w-dispatch-ai(本套件之額度查詢即經其 `getQuotaClaude`).
 - 不適用:API 金鑰計費之帳號(本套件只處理訂閱登入之 OAuth 憑證);也不刷新權杖、不送推論請求,過期之 access token 由 Claude Code 自行刷新.
+- 不適用(事件通知):跨機器之訊息傳遞(中樞只綁本機迴路位址)、需要保證「第一次訂閱之前」之事件不遺失(見〈事件通知(本機)〉之限制)、讓 `claude -p` 等非互動 session 等候事件(它們不等候).
 
 ## API 一覽
 <!-- wpt:api:start files=WManageAi.mjs -->
@@ -50,6 +52,7 @@ npm i w-manage-ai
 Note:
 - 只在 Node 執行(讀寫 `~/.claude` 之憑證與 `~/.claude.json`),Windows、macOS、Linux 皆以 Claude Code 之預設路徑為準;`CLAUDE_CONFIG_DIR` 有設時改用之.
 - 槽位預設存於 `~/.w-manage-ai/claude/<email>/`,內含該帳號之憑證原文,權限同 `~/.claude`,請勿同步或上傳.
+- 事件通知相依 `w-pubsub`(MQTT broker 與用戶端,內含 LevelDB 原生模組),使 `node_modules` 增約 21 MB、79 個套件;其函數只經 `w-manage-ai/src/WManageAiEvent.mjs` 匯入,不在 `WManageAi` 預建 bundle(`dist/`)內.
 - 切換時取用 Claude Code 自身之資料夾鎖(`.oauth_refresh.lock` 等),與其權杖刷新互斥;切換前把使用中帳號之最新憑證寫回其槽位,保住已輪替之 refresh token.
 - 與 w-dispatch-ai 之訂閱額度閘門並用時:其額度帳記有帳號識別,換帳號後於最長 30 分鐘(`accountCheckMs`)內自動作廢;要立即生效,切換後呼叫 w-dispatch-ai 之 `forgetQuota(store, 'claude')`.
 
@@ -157,6 +160,119 @@ let s = await wma.stopWatchClaude() // => { ok, state: 'none'|'stopped'|'gone'|'
 ```
 
 測試或改接其他額度來源時,以 `funGetQuota` 注入額度(格式同 w-dispatch-ai 之 `getQuotaClaude`),例如虛擬「使用中帳號已達 100%」以驗證自動切換;以 `onTrace` 觀察每次檢查之事件(`start`、`check`、`result`、`error`、`heartbeat`、`wait`、`stop`).
+
+## 事件通知(本機)
+
+讓本機之程式、排程或另一個 session 對某個「對象」(通常是一個互動中之 Claude Code session)發出事件,並在該 session 閒置時叫醒它處理.與帳號管理互相獨立,不讀寫任何憑證或槽位.
+
+```alias
+發布者 --eventSend--> 本機中樞(127.0.0.1, MQTT QoS 1, 持久化) --> 接收端 --> 收件匣檔 --> 通知對象 --> eventAck
+                                                              (eventWait / eventStream / Stop hook)
+```
+
+- **中樞**:`eventHub.mjs`,只綁 `127.0.0.1`,以首次啟動時隨機產生之 token 驗證連線,資料持久化於 LevelDB;內含計時服務(排程事件)。單例由埠綁定決定(埠已被占用即啟動失敗).預設埠 **8717**,以 `--port` 改(發布端與接收端須一致);事件根目錄預設 `~/.w-manage-ai/event/`,以 `--event-root` 改(測試與多套環境用;須為非空路徑,空字串會被拒絕,不致落到目前之工作目錄).
+- **不自動啟動中樞**:發布端與接收端連不上中樞時失敗並提示 `node eventHub.mjs --ensure`,不代為啟動.
+- **事件**:`{ id, target, type, source, time, content, meta }`.`target` 為對象名(英數、底線、連字號,1 至 64 字元)或 `_all`(廣播,各對象各收一份);`type` 1 至 64 字元、不含空白;`content` 為字串,**上限 16 KiB(UTF-8 位元組,逾者拒絕)**;`meta` 為選用之一般物件(序列化後至多 4096 位元組);`id` 預設為 UUID,可自給(英數、底線、連字號,1 至 128 字元,**須以英數起首**——以底線起首者會與收件匣內之記帳檔如 `_notified.json` 相撞;同 `id` 重送只通知一次);`time` 為發布之實際時間(排程者為到期發布時).
+- **送達語意**:QoS 1,至少一次,接收端依 `id` 去重(已在收件匣或 `_done/` 者不再通知).發布端等到中樞確認(PUBACK)才算成功,逾時(預設 5 秒)即失敗且**不重試、不視為已送出**(要重試請自給 `id` 後重送).接收端先把事件寫入收件匣檔(暫存名再改名)成功後才向中樞確認,寫入失敗即不確認、由中樞重送.
+
+### 命令列
+```alias
+node eventHub.mjs --ensure                    //確保中樞在執行: 已可連則不動作; 否則以隱藏視窗之獨立行程啟動並等到可連(預設至多 20 秒, --timeout-sec 改)
+node eventHub.mjs                             //前景執行中樞(日誌印出並記於 hub.log)
+node eventSend.mjs --target main --type task --source ci "建置失敗, 請看 log"      //立即發布, 收到中樞確認才結束
+node eventSend.mjs --target main --type remind --after-min 30 "查看部署"          //30 分鐘後由中樞發布(--at 2026-12-17T10:00:00+08:00 為指定時刻)
+node eventWait.mjs --target main              //單次等候: 有待通知之事件即逐則印一行 JSON 並結束
+node eventStream.mjs --target main            //供 Monitor 使用之串流: 先印待通知者, 其後每有新事件即印一行, 滿 29 分鐘結束
+node eventAck.mjs --target main <id>...       //確認已處理(移入 _done/)
+node eventHookConfig.mjs --target main        //印出 Stop hook 設定片段(不寫任何設定檔)
+```
+
+- `eventSend.mjs`:`--target`、`--type` 必給;`--source` 選用;`--at <ISO 時間>` 與 `--after-min N` 擇一(不給即立即發布);`--timeout-sec N` 等中樞確認之上限(預設 5);內容為其餘位置引數(以空白相接,內容以 `--` 開頭者放在單獨之 `--` 之後).排程事件交中樞存於 `timers.json`,到期時發布;中樞重啟後重新載入,已到期者立即發布;`at` 已過者視同立即發布.
+- `eventWait.mjs`:`--timeout-min N`(預設 30;`--hook` 時預設 55;分鐘數至多 525600,等候時間以計時器上限 2147483647 毫秒即約 35791 分鐘封頂)、`--remind-min N`(預設 30)、`--hook`、`--attended`.**只通知兩種事件**:從未通知過者,以及通知後逾 `--remind-min` 分鐘仍未確認者(輸出標 `"reminder":true`);通知時間記於 `_notified.json`.輸出每則一行 JSON:`{"id":…,"target":…,"type":…,"source":…,"time":…,"content":…,"meta":…,"reminder":false}`.
+- `eventStream.mjs`:`--max-minutes N`(預設 29,Monitor 單次上限為 30 分鐘,到期重掛)、`--remind-min N`;通知準則同上,先印待通知者,其後每有新事件(及每分鐘核對之逾期提醒)即印一行.**未於真實 `Monitor` 實測**,只驗行為(`test/unit-eventCli.test.mjs`).
+- 同一對象同時只容一個接收端(`eventWait`、`eventStream`、`--hook` 共用對象鎖;殘留鎖——行程已不在或心跳逾 30 秒——不阻擋新來者).
+
+離開碼:
+
+| 命令 | 0 | 1 | 2 | 3 | 4 |
+| --- | --- | --- | --- | --- | --- |
+| `eventHub` | 已執行(`--ensure`:已在執行或已啟動;前景:正常結束) | 失敗(埠被占用、`--ensure` 逾時未可連) | 參數錯誤 | — | — |
+| `eventSend` | 已發布或已交中樞排程 | 中樞不可連、逾時未確認 | 參數錯誤(含內容逾 16 KiB) | — | — |
+| `eventWait` | 有事件並已印出 | 其他失敗(含中樞不可連) | 參數錯誤 | 等候逾時,無待通知事件 | 對象已有接收端 |
+| `eventStream` | 正常結束(滿時或被中止) | 失敗(含中樞不可連) | 參數錯誤 | — | 對象已有接收端 |
+| `eventAck` | 全部已確認(含先前已確認者) | 有查無之 id | 參數錯誤 | — | — |
+| `eventHookConfig` | 已印出 | — | 參數錯誤 | — | — |
+| `eventWait --hook` | 不叫醒(非互動 session、已有等候者、逾時、中樞不可連之提示未到期) | — | **叫醒 Claude**(stderr 為摘要) | — | — |
+
+`0`、`1`、`2` 之意義同 `claude*` 命令;`3`、`4` 為事件命令專用(與 `claudeRotate.mjs` 之「3 無可用帳號、4 帳號不足」數字相同、意義不同).
+
+### 資料夾
+```alias
+~/.w-manage-ai/event/
+    db/                      中樞之 LevelDB(持久化之訂閱與待送訊息)
+    token                    隨機憑證(首次啟動中樞時建立; 本機同一使用者之程式持有它即可發布與接收)
+    hub.log、hub.pid         中樞日誌(逾 1 MB 輪替為 hub.log.1)與行程編號
+    timers.json              排程中之事件
+    inbox/<對象>/<id>.json   收件匣(待處理之事件, 完整內容)
+    inbox/<對象>/_done/      已確認之事件(保留 7 天, 接收端啟動時清除逾期者)
+    inbox/<對象>/_notified.json   各事件上次通知時間
+    inbox/<對象>/_hubdown.json    hook 因中樞不可連而叫醒之紀錄
+    locks/<對象>.lock        對象鎖
+```
+
+### Stop hook 叫醒閒置之 Claude Code
+Claude Code 之 Stop hook 加上 `asyncRewake: true`,即在每個回合結束後於背景執行該命令;命令以離開碼 2 結束時,Claude 被叫醒,stderr 成為系統提醒(2.1.351 實測).本套件之 `eventWait.mjs --hook` 即此命令:
+
+1. 確保中樞在執行:`node eventHub.mjs --ensure`.
+2. 產出設定片段:`node eventHookConfig.mjs --target main`(`--timeout-sec` 預設 3600、須為 120 至 86400 之整數;`--remind-min` 預設 30、0 至 525600;命令內之 node 與腳本皆為絕對路徑,以正斜線書寫並以雙引號包住,故路徑不得含雙引號、反引號、`$`、`%` 與控制字元).
+3. 把輸出之 `hooks` 合併貼入您選定之 Claude Code 設定檔,或另存為檔案後以 `claude --settings hook.json` 啟動(**本命令不寫任何設定檔**).
+4. 之後事件以 `node eventSend.mjs --target main --type … "…"` 發出,閒置之 session 於數秒內被叫醒並於系統提醒中看到摘要(數量、收件匣位置、每則之 id、type、source、內容前 80 字、確認指令);處理後以 `node eventAck.mjs --target main <id>` 確認,未確認者每 30 分鐘提醒一次.
+
+行為與限制(Claude Code 2.1.351,haiku,Windows ConPTY 互動 session 實測):
+
+- 閒置 25 秒後發布事件:約 5 秒內叫醒(含模型回覆);**連續叫醒 11 輪皆成功**(每輪:新 hook 就位 → 發布 → 叫醒 → 確認,無上限跡象;文件載之「Stop hook `decision: block` 連續 8 次」限制未見適用於 `asyncRewake`).本套件另測之用量:12 次請求,輸入 5.6k、輸出 2.2k、快取讀 1.5m、快取寫 53.3k token.
+- **只有互動 session 等候**:hook 依環境變數 `CLAUDE_CODE_SESSION_ATTENDED`(互動為 `1`,`claude -p` 為 `0`)判定,不為 `1` 者立即以 0 結束,不取對象鎖、不連中樞、不標記通知(`claude -p` 帶同一設定檔實測:4 至 6 秒完成,從未取得對象鎖,事件原封留在中樞).`CLAUDE_CODE_ENTRYPOINT` 不可靠(自 VS Code 起之 `claude -p` 亦繼承為 `claude-vscode`),不用.未設該變數之宿主(本套件未實測 VS Code 外掛之互動 session)可在 `eventHookConfig.mjs` 加 `--attended`,命令即一律視為互動.
+- 每個回合結束都會起一個新 hook:同一對象已有等候者(上一個 hook、`eventWait`、`eventStream`)時,新起者立即以 0 結束,不叫醒、不搶事件.
+- 等候時間為 `timeout` 減 1 分鐘(至少 1 分鐘,故 `timeout` 下限為 120 秒),於 hook 被終止前自行以 0 結束(本套件之實測用 `timeout` 900,`eventHookConfig.mjs` 預設 3600);逾時不叫醒,下個回合結束再起.
+- 中樞不可連時叫醒一次並說明(含 `eventHub --ensure`),同一對象於 `--remind-min` 內不再以此叫醒;中樞恢復後清除該記錄.收件匣已有待通知者仍照常叫醒並附注意.
+- `--remind-min 0` 為已通知者每個回合結束都再叫醒,**僅供測試**.
+- 事件進入 Claude 之上下文(系統提醒),屬他處輸入:不要把來源不可信之文字當指令發給對象(見下〈限制與注意〉).
+
+### 程式
+```js
+import wmaEvent from 'w-manage-ai/src/WManageAiEvent.mjs'
+
+//中樞(通常以 eventHub.mjs 起; 程式內起者回傳 { port, stop(), done, timerCount() })
+let hub = await wmaEvent.startEventHub({ port: 8717 })
+
+//發布: 收到中樞確認才 resolve; 中樞不可連(code 'HUB_UNREACHABLE')、逾時(code 'HUB_TIMEOUT')、參數無效(code 'EVENT_INVALID') 皆 reject(EventError)
+let r = await wmaEvent.eventSend({ target: 'main', type: 'task', source: 'ci', content: '建置失敗', meta: { job: 12 } })
+await wmaEvent.eventSend({ target: 'main', type: 'remind', afterMin: 30, content: '查看部署' })
+
+//單次等候: state 為 'events'、'timeout'、'busy'、'hub-down'、'aborted'
+let w = await wmaEvent.waitEvent({ target: 'main', timeoutMin: 10, remindMin: 30 })
+for (let { ev, reminder } of w.events ?? []) {
+    console.log(ev.id, ev.type, ev.content, reminder)
+}
+wmaEvent.ackEvent('main', w.events.map((x) => x.ev.id))
+
+//Stop hook 設定片段(只回傳物件, 不寫檔)
+let { settings, command } = wmaEvent.getEventHookConfig({ target: 'main' })
+await hub.stop()
+```
+
+匯出:`getEventPaths`、`startEventHub`、`ensureEventHub`、`eventSend`、`waitEvent`、`streamEvent`、`ackEvent`、`runHook`、`getEventHookConfig`;各函數之參數見其 JSDoc.測試時以 `opt.eventRoot` 與 `opt.port` 隔離(自動選空閒埠、暫存夾),不碰真實之 `~/.w-manage-ai/event/`.
+
+### 限制與注意
+- **首次訂閱之前發布之事件不保留**:接收端以固定之 clientId(`event-<對象>`)建立持久 session 後,中樞才為它保留離線期間之事件.對象從未連過中樞時,先發布之事件會遺失;要保證不漏,先讓接收端連一次(例如 `node eventWait.mjs --target main --timeout-min 0.05`,或先開著 hook 之 session 並讓它跑完一個回合),再開始發布.
+- 中樞只綁本機迴路位址,但任何能讀 `token` 檔之本機行程皆可發布與接收;事件內容會進入接收端(含 Claude)之上下文,**只在信任之本機程式間使用**,不要轉送來源不可信之文字.
+- 排程事件之 `time` 為到期時實際發布之時間,不是排程時間;中樞休眠或停機期間到期者,於中樞恢復時立即發布.
+- 一個對象同時只容一個接收端;要同時有 hook 與 `eventStream` 時用不同對象名,或改由其中一個負責.
+- 對象名與 `id` 區分大小寫(主題與 clientId 亦然),但收件匣、對象鎖與收件匣內之檔以其為資料夾與檔名:於不分大小寫之檔案系統(如 Windows 之 NTFS,本套件於 Windows 實測 `Main` 與 `main` 為同一資料夾),僅大小寫不同者共用同一資料夾與鎖,請固定使用同一寫法(建議全小寫).
+- 中樞已在執行時若 `token` 檔被刪除或損毀,再執行 `eventHub.mjs --ensure` 所起之新行程會先寫入新 token 才因埠被占用而結束,原中樞仍以舊 token 運作而與新 token 不符,連線會失敗:此時結束原中樞(`hub.pid` 記其行程編號)後重新 `--ensure`.
+- Claude session 被強制結束(如 `taskkill`)時,其已起之 hook 行程可能留下,持有該對象之接收端位置至其 `timeout` 結束,期間新 session 之 hook 因「已有等候者」而不叫醒;該行程之 pid 記於事件根目錄 `locks/<對象>.lock`,結束它即可(持有者已不存在之鎖立即可被接手).
+- 發布端對「連線被拒」快速失敗;對「連得上卻不回應」則等滿 `timeoutMs` 才失敗.中樞停止時,接收端與 hook 於數秒內回報(每次最多約 3 至 5 秒收尾).
+- 不含 `eventChannel`(MCP channel)與 `eventAutostart`(開機自動啟動中樞),中樞之常駐由使用者自行安排.
 
 ## Breaking changes
 
