@@ -1,3 +1,4 @@
+import './tools/testHome.mjs'
 import fs from 'fs'
 import path from 'path'
 import assert from 'assert'
@@ -10,11 +11,14 @@ import { EXIT, fmtTime, appendLog, makeEmit, parseFlags, toNum, toInt, singleHel
 import { parseRotateArgs, runRotateCli } from '../src/cliRotate.mjs'
 import { runListCli } from '../src/cliList.mjs'
 import { runSwitchCli } from '../src/cliSwitch.mjs'
-import { SESSION_HINT } from '../src/claudeSwitchLog.mjs'
+import { getSessionHint } from '../src/claudeSwitchLog.mjs'
 import { win, createFixture, recorder } from './tools/claudeFixture.mjs'
 
 
 let { stopWatchClaude } = WManageAi
+
+//SESSION_HINT, 本行程之環境變數下之切換後提示
+let SESSION_HINT = getSessionHint()
 
 //命令列(claudeRotate.mjs、claudeList.mjs、claudeSwitch.mjs): 參數、離開碼、輸出、log輪替; 皆以注入之env驅動(額度以funGetQuota注入), 另以假家目錄之真實子行程驗根目錄之進入檔
 //全程用假憑證與暫存資料夾, 不碰真實帳號, 不連網
@@ -770,7 +774,7 @@ describe('unit-cliClaude', function() {
             })
             assert.strict.equal(r.out.at(-1), '7.777秒後全域設定之帳號: (無)(已被改回, 請回報)')
             let r2 = await (async () => {
-                fx.putLive('a')
+                fx.resetLive('a')
                 return observeWith(7777, 7777, () => {
                     fs.writeFileSync(p.globalConfigPath, JSON.stringify({ oauthAccount: { emailAddress: 'A@X.com' } }))
                 })

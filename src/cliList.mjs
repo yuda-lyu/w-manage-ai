@@ -1,6 +1,7 @@
 import WManageAi from './WManageAi.mjs'
 import { isSingle } from './claudeMulti.mjs'
 import { EXIT, fmtTime, parseFlags, singleHelp } from './cliCommon.mjs'
+import { STALE_REMEDY } from './claudeActive.mjs'
 
 
 let { listClaude } = WManageAi
@@ -51,14 +52,17 @@ async function runListCli(args, env = {}) {
         for (let r of rs) {
             let at = r.accessTokenExpiresInMin === null ? '?' : (r.accessTokenExpiresInMin > 0 ? `${r.accessTokenExpiresInMin}分後過期` : '已過期(使用時由Claude Code自行刷新)')
             let rt = r.refreshTokenExpiresInDays === null ? '?' : `${r.refreshTokenExpiresInDays}天`
-            out(`${r.active ? '*' : ' '} ${r.email}  ${r.switchable ? '[可切換]' : '[不可切換]'}  方案:${r.subscriptionType || '?'}  access token:${at}  登入剩:${rt}  來源:${r.source}  存於:${r.savedAt}`)
+            out(`${r.active ? '*' : ' '} ${r.email}  ${r.switchable ? '[可切換]' : '[不可切換]'}${r.stale ? '[可能過期]' : ''}  方案:${r.subscriptionType || '?'}  access token:${at}  登入剩:${rt}  來源:${r.source}  存於:${r.savedAt}`)
+            if (r.stale) {
+                out(`    ${STALE_REMEDY}`)
+            }
             if (o['--quota']) {
                 for (let line of quotaLines(r)) {
                     out(line)
                 }
             }
         }
-        out('(* 為目前使用中; 可切換 = 非使用中、憑證有效且登入未過期)')
+        out(`(* 為目前使用中; 可切換 = 非使用中、憑證有效且登入未過期${rs.some((r) => r.stale) ? ', 未標記[可能過期]' : ''})`)
         if (isSingle(rs.length)) {
             for (let line of singleHelp(rs.length)) {
                 out(line)

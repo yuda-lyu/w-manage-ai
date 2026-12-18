@@ -8,11 +8,23 @@ import { isEmail } from './claudeStore.mjs'
 import { appendLog, fmtTime } from './cliCommon.mjs'
 
 
-//切換步驟日誌(R11)與切換後之提示(R12)之單一擁有者; 寫入點只在switchClaude
+//切換步驟日誌(R11)與切換後之提示(R12)之單一擁有者; 切換步驟之寫入點只在switchClaude, 另外部切換之偵測結果以appendSwitchNote寫同一日誌
 
 
-//SESSION_HINT, 切換成功後之提示; claudeSwitch.mjs、claudeRotate.mjs之輸出與切換日誌共用
-let SESSION_HINT = '提示: 以原帳號開始而仍開啟之Claude Code session不能接續(2.1.346起; 2.1.347起VS Code改為先詢問), 要續用請在該session執行/fork或開新session; claude -p以--resume/--continue續接他帳號開始之session須加--allow-account-switch'
+//DIALOG_ENV, 此環境變數為'1'者Claude Code不詢問帳號切換
+let DIALOG_ENV = 'CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG'
+
+
+//getSessionHint, 切換成功後之提示(2026-12-18實測: 該變數生效者已開啟之session於新帳號接續), 附本行程所見之變數值; claudeSwitch.mjs、claudeRotate.mjs之輸出與切換日誌共用
+function getSessionHint(env = process.env) {
+    let v = env === null || typeof env !== 'object' ? undefined : env[DIALOG_ENV]
+    let seen = '(未設)'
+    if (v !== undefined && v !== null) {
+        let t = String(v).replace(/\p{Cc}+/gu, ' ')
+        seen = t === '' ? '(空字串)' : (t.length > 32 ? `${t.slice(0, 32)}...` : t)
+    }
+    return `提示: 環境變數${DIALOG_ENV}=1生效者, 已開啟之Claude Code session於新帳號接續; 未生效者, 命令列互動session停在帳號選單(Exit／Change login／Copy／Continue and don't ask again), claude -p以--resume/--continue續接他帳號開始之session須加--allow-account-switch. 本行程所見 ${DIALOG_ENV}=${seen}`
+}
 
 
 //SWITCH_LOG_NAME, 預設之日誌檔名(在槽位根目錄, 與_watch.log同夾)
@@ -99,6 +111,15 @@ function readSwitchLogOpt(rd) {
 }
 
 
+//appendSwitchNote, 在切換日誌寫一行(switchLog為false者不寫); 寫不進時忽略
+function appendSwitchNote(switchLog, slotsRoot, msg) {
+    if (switchLog === false) {
+        return
+    }
+    appendLog(switchLog ?? path.join(slotsRoot, SWITCH_LOG_NAME), `${fmtTime(Date.now())} [pid ${process.pid}] ${msg}`)
+}
+
+
 /**
  * 建立一次切換之日誌, 並寫開始行
  *
@@ -143,4 +164,4 @@ async function openSwitchLog({ opt, slotsRoot, to, funFrom }) {
 }
 
 
-export { SESSION_HINT, readSwitchLogOpt, openSwitchLog, getClaudeVersion, safeEmail, errBrief }
+export { getSessionHint, readSwitchLogOpt, openSwitchLog, appendSwitchNote, getClaudeVersion, safeEmail, errBrief }

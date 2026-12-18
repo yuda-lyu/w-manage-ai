@@ -1,3 +1,4 @@
+import './tools/testHome.mjs'
 import fs from 'fs'
 import path from 'path'
 import cp from 'child_process'
@@ -5,7 +6,7 @@ import { syncBuiltinESMExports } from 'module'
 import { mock } from 'node:test'
 import assert from 'assert'
 import WManageAi from '../src/WManageAi.mjs'
-import { SESSION_HINT, errBrief, safeEmail, getClaudeVersion } from '../src/claudeSwitchLog.mjs'
+import { getSessionHint, errBrief, safeEmail, getClaudeVersion } from '../src/claudeSwitchLog.mjs'
 import { fmtTime } from '../src/cliCommon.mjs'
 import { runSwitchCli } from '../src/cliSwitch.mjs'
 import { runRotateCli } from '../src/cliRotate.mjs'
@@ -56,7 +57,11 @@ let readLog = (fp = logPath()) => {
 }
 
 
-let START = (src, from, to, ver = '9.8.7') => `切換開始: 來源=${src}, ${from} -> ${to}, Claude Code版本=${ver}`
+//SESSION_HINT, 本行程之環境變數下之切換後提示
+let SESSION_HINT = getSessionHint()
+
+
+let START = (src, from, to, ver = '9.8.7') =>`切換開始: 來源=${src}, ${from} -> ${to}, Claude Code版本=${ver}`
 let LOCKED = '取得Claude Code之鎖: 成功'
 let S1 = '步驟1 寫回使用中帳號至槽位'
 let S2 = '步驟2 寫入目標憑證'
@@ -340,7 +345,7 @@ describe('unit-switchLog', function() {
         it('switchLog of an unexpected value counts as not given: the default file is used', async function() {
             for (let v of [undefined, null, '', 123, true, 'a\u0000b', {}]) {
                 fs.rmSync(logPath(), { force: true })
-                fx.putLive('a')
+                fx.resetLive('a')
                 await switchClaude('b@x.com', base({ switchLog: v }))
                 assert.strict.equal(readLog().length, 8, `switchLog=${String(v)}`)
             }
@@ -395,7 +400,7 @@ describe('unit-switchLog', function() {
             let want = [['manual', '手動'], ['rotate-once', '輪換(單次)'], ['rotate-watch', '輪換(監看)'], ['library', '程式庫呼叫'], ['nope', '程式庫呼叫'], ['toString', '程式庫呼叫'], [1, '程式庫呼叫'], [undefined, '程式庫呼叫']]
             for (let [v, label] of want) {
                 fs.rmSync(logPath(), { force: true })
-                fx.putLive('a')
+                fx.resetLive('a')
                 await switchClaude('b@x.com', base({ trigger: v }))
                 assert.strict.equal(readLog()[0], START(label, 'a@x.com', 'b@x.com'), `trigger=${String(v)}`)
             }
@@ -425,7 +430,7 @@ describe('unit-switchLog', function() {
             let env = () => ({ opt: base({ funGetQuota: fx.quota({ a: [win(100)], b: [win(0)], c: [win(0)] }) }), out: () => {} })
             assert.strict.equal(await runRotateCli([], env()), 0)
             assert.strict.equal(readLog()[0], START('輪換(單次)', 'a@x.com', 'b@x.com'))
-            fx.putLive('a')
+            fx.resetLive('a')
             fs.rmSync(logPath())
             fs.rmSync(path.join(fx.opt.slotsRoot, '_rotate.json'))
             assert.strict.equal(await runRotateCli(['--interval', '1', '--until-switched'], { ...env(), extra: { intervalMs: 20, stopPollMs: 5 } }), 0)
@@ -437,7 +442,7 @@ describe('unit-switchLog', function() {
             await rotateClaude(base({ funGetQuota: q(), switchLog: false }))
             assert.ok(!fs.existsSync(logPath()))
             assert.strict.equal(fx.liveUuid(), 'uuid-b')
-            fx.putLive('a')
+            fx.resetLive('a')
             fs.rmSync(path.join(fx.opt.slotsRoot, '_rotate.json'))
             let fp = path.join(fx.root, 'r.log')
             await rotateClaude(base({ funGetQuota: q(), switchLog: fp }))
@@ -688,10 +693,24 @@ describe('unit-switchLog', function() {
 
     describe('the hint after a switch', function() {
 
-        it('the text says what the sessions can not do and how to go on', function() {
-            for (let s of ['以原帳號開始而仍開啟之Claude Code session不能接續', '2.1.346', '2.1.347', 'VS Code', '/fork', '新session', 'claude -p', '--allow-account-switch']) {
-                assert.ok(SESSION_HINT.includes(s), s)
+        it('the text says what open sessions can do, with and without the environment variable, and what this process sees', function() {
+            //規格(2026-12-18實測): 變數生效者已開啟之session於新帳號接續; 未生效者互動session停在帳號選單, claude -p續接須加旗標; 並印本行程所見之值
+            let v = getSessionHint({ CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1' })
+            for (let s of ['CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1生效者', '新帳號接續', '帳號選單', 'Exit', 'Change login', 'Copy', 'Continue and don\'t ask again', 'claude -p', '--allow-account-switch', '本行程所見 CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1']) {
+                assert.ok(v.includes(s), s)
             }
+            assert.ok(getSessionHint({}).endsWith('本行程所見 CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=(未設)'))
+            assert.ok(getSessionHint({ CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '' }).endsWith('=(空字串)'))
+            assert.ok(getSessionHint({ CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '0' }).endsWith('=0'))
+            //值過長者截短(32字), 控制字元換成空白, 提示恒為一行
+            let long = getSessionHint({ CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: `a\nb\r\tc${'y'.repeat(80)}` })
+            assert.ok(long.endsWith(`=a b c${'y'.repeat(27)}...`), long)
+            assert.ok(!/\p{Cc}/u.test(long))
+            //32字者原樣, 33字者截短
+            assert.ok(getSessionHint({ CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: 'z'.repeat(32) }).endsWith(`=${'z'.repeat(32)}`))
+            assert.ok(getSessionHint({ CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: 'z'.repeat(33) }).endsWith(`=${'z'.repeat(32)}...`))
+            //未給env者讀process.env
+            assert.strict.equal(getSessionHint(), getSessionHint(process.env))
         })
 
         let runSw = async (args, o = {}) => {
@@ -728,16 +747,20 @@ describe('unit-switchLog', function() {
             assert.ok(r.lines[0].startsWith('已切換: a@x.com(100%) -> b@x.com'), r.lines[0])
             assert.strict.equal(r.lines[1], SESSION_HINT)
 
-            fx.putLive('a')
+            let reset = () => {
+                fs.rmSync(path.join(fx.opt.slotsRoot, '_rotate.json'), { force: true })
+                fx.resetLive('a')
+            }
+            reset()
             let keep = await rotate([], { a: [win(1)], b: [win(0)], c: [win(0)] })
             assert.ok(!keep.lines.includes(SESSION_HINT))
 
-            fs.rmSync(path.join(fx.opt.slotsRoot, '_rotate.json'), { force: true })
+            reset()
             let ex = await rotate([], { a: [win(100)], b: [win(100)], c: [win(100)] })
             assert.strict.equal(ex.code, 3)
             assert.ok(!ex.lines.includes(SESSION_HINT))
 
-            fs.rmSync(path.join(fx.opt.slotsRoot, '_rotate.json'), { force: true })
+            reset()
             let changed = await rotate([], {
                 a: [win(100)],
                 b: () => {
@@ -749,8 +772,7 @@ describe('unit-switchLog', function() {
             assert.ok(changed.lines[0].includes('已被他方切換'), changed.lines[0])
             assert.ok(!changed.lines.includes(SESSION_HINT))
 
-            fx.putLive('a')
-            fs.rmSync(path.join(fx.opt.slotsRoot, '_rotate.json'), { force: true })
+            reset()
             let w = await rotate(['--interval', '1', '--until-switched'], { a: [win(100)], b: [win(0)], c: [win(0)] }, { extra: { intervalMs: 20, stopPollMs: 5 } })
             assert.strict.equal(w.lines.filter((s) => s === SESSION_HINT).length, 1)
             assert.strict.equal(w.lines.at(-2), SESSION_HINT)

@@ -7,16 +7,24 @@ import WPubsubClient from 'w-pubsub/src/WPubsubClient.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 import {
-    HOST, TOPIC_PREFIX, TOPIC_TIMER, HUB_CLIENT_ID, EventError, getEventPaths, getEventPort, ensureEventToken, readEventToken, isEventShape, writeFileAtomic, readJson
+    HOST, TOPIC_PREFIX, TOPIC_TIMER, HUB_CLIENT_ID, EventError, getEventPaths, getEventPort, ensureEventToken, readEventToken, isTarget, isEventShape, writeFileAtomic, readJson
 } from './eventCommon.mjs'
+import { writeInbox, isAlive } from './eventInbox.mjs'
 import { sleepMs, withTimeout, clearBounded, probeHub } from './eventClient.mjs'
 
 
-//本機事件中樞: 只綁127.0.0.1之MQTT broker(w-pubsub, LevelDB持久化, 以隨機token驗證)與排程事件之計時服務
+//本機事件中樞: 只綁127.0.0.1之MQTT broker(w-pubsub, LevelDB持久化, 以隨機token驗證)與排程事件之計時服務;
+//另代收事件: 發至單一對象之事件寫入該對象之收件匣(接收端尚未訂閱過時亦留得住, 首次訂閱時收到; 是否交付仍依對象擁有者, 見eventOwner)
 
 
 //TICK_MAX_MS, 計時服務單次等待之上限(到期時間再遠亦每隔此時間重新核對, 以免休眠後漂移)
 let TICK_MAX_MS = 30000
+
+//HOLD_MAX_TRIES, 代收寫入收件匣失敗時之嘗試次數上限(不確認, 由broker重送); 用盡即放棄該則之代收(記錄後確認), 不讓單一對象之收件匣故障擋住其他事件與排程
+let HOLD_MAX_TRIES = 5
+
+//READY_WAIT_MS, --ensure發現中樞可連而尚未就緒(hub.pid未寫下)時之最長等候
+let READY_WAIT_MS = 5000
 
 
 /**
@@ -97,7 +105,34 @@ async function startEventHub(opt = {}) {
         }, delayMs)
     }
 
-    //client, 中樞內部用戶端: 訂閱控制主題收排程事件, 到期時發布事件
+    //hold, 代收: 發至單一對象之事件寫入其收件匣(_all廣播不代收); 寫入失敗者拋錯使broker重送, 至多HOLD_MAX_TRIES次
+    let holdFails = new Map()
+    let hold = (topic, message) => {
+        let target = topic.slice(TOPIC_PREFIX.length)
+        if (!isTarget(target) || !isEventShape(message) || message.target !== target) {
+            return
+        }
+        let key = `${target}/${message.id}` //不同對象可用同一事件id, 失敗次數分別計
+        try {
+            if (writeInbox(paths, target, message) === 'new') {
+                log(`hold: ${message.id} -> ${target}`)
+            }
+            holdFails.delete(key)
+        }
+        catch (err) {
+            let n = (holdFails.get(key) ?? 0) + 1
+            let code = err && err.code ? err.code : 'unknown'
+            if (n < HOLD_MAX_TRIES) {
+                holdFails.set(key, n)
+                log(`hold-retry: ${message.id} -> ${target} (${code})`)
+                throw err
+            }
+            holdFails.delete(key)
+            log(`hold-failed: ${message.id} -> ${target} (${code})`)
+        }
+    }
+
+    //client, 中樞內部用戶端: 訂閱控制主題收排程事件(到期時發布事件)與各對象之事件主題(代收)
     let client = new WPubsubClient({
         url: `mqtt://${HOST}`,
         port,
@@ -106,6 +141,10 @@ async function startEventHub(opt = {}) {
         timeReconnect: 500,
         handleMessage: ({ topic, message }) => {
             //不在此等待任何發布(同一連線依序處理, 於內等待發布會互鎖); 只存檔並排定計時
+            if (topic.startsWith(TOPIC_PREFIX)) {
+                hold(topic, message)
+                return
+            }
             if (topic !== TOPIC_TIMER) {
                 return
             }
@@ -169,7 +208,7 @@ async function startEventHub(opt = {}) {
     }
 
     try {
-        await withTimeout(client.subscribe(TOPIC_TIMER, 1), 15000, () => new EventError('HUB_START', '中樞內部用戶端訂閱逾時'))
+        await withTimeout(client.subscribe([TOPIC_TIMER, `${TOPIC_PREFIX}+`], 1), 15000, () => new EventError('HUB_START', '中樞內部用戶端訂閱逾時'))
     }
     catch (err) {
         stopped = true
@@ -219,7 +258,7 @@ async function startEventHub(opt = {}) {
 
 
 /**
- * 確保中樞在執行: 已可連則不動作; 否則以隱藏視窗之獨立行程(detached)啟動中樞, 等到可連為止(逾時回報失敗)
+ * 確保中樞在執行: 已可連則不動作; 否則以隱藏視窗之獨立行程(detached)啟動中樞, 等到可連且該行程已寫下hub.pid(內部訂閱完成, 代收已生效)為止(逾時回報失敗)
  *
  * @param {Object} [opt={}] 輸入設定物件
  * @param {Number} [opt.port=8717] 輸入中樞埠
@@ -235,8 +274,26 @@ async function ensureEventHub(opt = {}) {
     let port = getEventPort(opt)
     let paths = getEventPaths(opt)
 
-    if (await probeHub({ port, token: readEventToken(paths), timeoutMs: 2000 })) {
+    //hubAlive, hub.pid所記之行程存活(中樞完成內部訂閱後才寫下, 即代收已生效)
+    let hubAlive = () => {
+        try {
+            return isAlive(Number(fs.readFileSync(paths.hubPid, 'utf8').trim()))
+        }
+        catch (err) {
+            return false
+        }
+    }
+    //alreadyRunning, 中樞可連但可能剛由他行程啟動而尚未就緒: 至多等READY_WAIT_MS(逾時照常回報, 例如pid檔寫不下者)
+    let alreadyRunning = async () => {
+        let end = Date.now() + Math.min(timeoutMs, READY_WAIT_MS)
+        while (!hubAlive() && Date.now() < end) {
+            await sleepMs(100)
+        }
         return { state: 'running', port, pid: 0 }
+    }
+
+    if (await probeHub({ port, token: readEventToken(paths), timeoutMs: 2000 })) {
+        return alreadyRunning()
     }
 
     let child = null
@@ -256,23 +313,38 @@ async function ensureEventHub(opt = {}) {
     })
     child.unref()
 
+    //hubReady, 本行程啟動之中樞已寫下hub.pid
+    let hubReady = () => {
+        try {
+            return fs.readFileSync(paths.hubPid, 'utf8').trim() === String(child.pid)
+        }
+        catch (err) {
+            return false
+        }
+    }
+
     let deadline = Date.now() + timeoutMs
+    let reachable = false
     while (Date.now() < deadline) {
         await sleepMs(250)
         if (spawnErr !== null) {
             throw new EventError('HUB_START', `無法啟動中樞(code ${spawnErr.code ?? 'unknown'})`)
         }
-        if (await probeHub({ port, token: readEventToken(paths), timeoutMs: 1000 })) {
+        reachable = await probeHub({ port, token: readEventToken(paths), timeoutMs: 1000 })
+        if (reachable && hubReady()) {
             return { state: 'started', port, pid: child.pid }
         }
         if (exited) {
             //啟動之行程已結束: 可能是另一個中樞搶先啟動(埠被占), 最後再探測一次
             await sleepMs(300)
             if (await probeHub({ port, token: readEventToken(paths), timeoutMs: 2000 })) {
-                return { state: 'running', port, pid: 0 }
+                return alreadyRunning()
             }
             throw new EventError('HUB_START', `中樞啟動後立即結束, 詳見${path.basename(paths.hubLog)}(位於事件根目錄)`)
         }
+    }
+    if (reachable) {
+        return { state: 'started', port, pid: child.pid } //可連而hub.pid寫不下者(記錄於hub.log)
     }
     throw new EventError('HUB_START', `等候逾${Math.round(timeoutMs / 1000)}秒中樞仍不可連, 詳見${path.basename(paths.hubLog)}(位於事件根目錄)`)
 }

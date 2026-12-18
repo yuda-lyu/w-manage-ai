@@ -1,3 +1,4 @@
+import './tools/testHome.mjs'
 import path from 'path'
 import assert from 'assert'
 import { fileURLToPath } from 'url'

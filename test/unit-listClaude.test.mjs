@@ -1,3 +1,4 @@
+import './tools/testHome.mjs'
 import fs from 'fs'
 import path from 'path'
 import assert from 'assert'
@@ -219,10 +220,13 @@ describe('unit-listClaude', function() {
         })
 
         it('read-only: the slots and the live account are unchanged by a listing with quota', async function() {
-            let snap = () => JSON.stringify([fs.readFileSync(path.join(fx.opt.configDir, '.credentials.json'), 'utf8'), fs.readFileSync(fx.opt.globalConfigPath, 'utf8'), ...['a', 'b', 'c'].map((n) => fs.readFileSync(path.join(fx.opt.slotsRoot, `${n}@x.com`, '.credentials.json'), 'utf8')), fs.readdirSync(fx.opt.slotsRoot).sort()])
+            let snap = () => JSON.stringify([fs.readFileSync(path.join(fx.opt.configDir, '.credentials.json'), 'utf8'), fs.readFileSync(fx.opt.globalConfigPath, 'utf8'), ...['a', 'b', 'c'].flatMap((n) => ['.credentials.json', '.claude.json'].map((f) => fs.readFileSync(path.join(fx.opt.slotsRoot, `${n}@x.com`, f), 'utf8'))), fs.readdirSync(fx.opt.slotsRoot).filter((s) => s !== '_active.json').sort()])
             let before = snap()
             await listClaude({ ...fx.opt, withQuota: true, funGetQuota: quotaOf({ a: (e) => okq(e, []), b: (e) => okq(e, []), c: (e) => okq(e, []) }) })
             assert.strict.equal(snap(), before)
+            //槽位根唯一新增者為使用中帳號紀錄(外部切換偵測用), 只含帳號識別與時間, 不含權杖
+            let rec = fs.readFileSync(path.join(fx.opt.slotsRoot, '_active.json'), 'utf8')
+            assert.ok(rec.includes('a@x.com') && !/fake-(at|rt)/.test(rec), rec)
         })
 
     })

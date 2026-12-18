@@ -42,6 +42,12 @@ function createFixture(name, o = {}) {
         fs.writeFileSync(opt.globalConfigPath, JSON.stringify({ oauthAccount: profile(n) }, null, 2))
     }
 
+    //resetLive, 案中把使用中帳號換回n作下一步之前置(非模擬外部切換): 一併移除使用中帳號紀錄, 否則下一次操作判為外部切換而標記先前帳號槽位
+    let resetLive = (n) => {
+        putLive(n)
+        fs.rmSync(path.join(opt.slotsRoot, '_active.json'), { force: true })
+    }
+
     let liveUuid = () => JSON.parse(fs.readFileSync(path.join(opt.configDir, '.credentials.json'), 'utf8')).claudeAiOauth.accountUuid
 
     //quota, 依帳號查目前之虛擬額度表(可於測試中途改值), 值為函數則執行之; 每次查詢記入calls
@@ -60,7 +66,7 @@ function createFixture(name, o = {}) {
         fs.rmSync(root, { recursive: true, force: true })
     }
 
-    return { root, home, opt, calls, putSlot, putLive, liveUuid, quota, cleanup }
+    return { root, home, opt, calls, putSlot, putLive, resetLive, liveUuid, quota, cleanup }
 }
 
 

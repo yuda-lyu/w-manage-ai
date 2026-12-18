@@ -1,3 +1,4 @@
+import './tools/testHome.mjs'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -33,7 +34,13 @@ function putLive(n) {
     fs.writeFileSync(opt.globalConfigPath, JSON.stringify({ other: 1, oauthAccount: profile(n) }, null, 2))
 }
 
-let liveUuid = () => JSON.parse(fs.readFileSync(path.join(opt.configDir, '.credentials.json'), 'utf8')).claudeAiOauth.accountUuid
+//resetLive, 案中把使用中帳號換回n作下一步之前置(非模擬外部切換): 一併移除使用中帳號紀錄, 否則下一次輪換判為外部切換而標記先前帳號槽位
+function resetLive(n) {
+    putLive(n)
+    fs.rmSync(path.join(opt.slotsRoot, '_active.json'), { force: true })
+}
+
+let liveUuid = () =>JSON.parse(fs.readFileSync(path.join(opt.configDir, '.credentials.json'), 'utf8')).claudeAiOauth.accountUuid
 
 //quota, 依帳號給視窗陣列; 值為函數則執行之(供模擬拋錯或查詢期間之變動)
 function quota(m) {
@@ -271,14 +278,14 @@ describe('unit-claudeRotate', function() {
         let r = await run(['a', 'b'], { a: [win(99.5)], b: [win(0)] })
         assert.strict.equal(r.action, 'switched')
         assert.strict.equal(r.usedPercent, 99.5)
-        putLive('a')
+        resetLive('a')
         assert.strict.equal((await run(['a', 'b'], { a: [win(99.9)], b: [win(0)] }, { threshold: 100 })).action, 'keep')
     })
 
     //R6: opt.emails可不給(undefined、null), 取全部槽位(順序同listClaude)
     it('omitted emails (undefined or null) takes all slots in listClaude order', async function() {
         for (let o of [{}, { emails: null }, { emails: undefined }]) {
-            putLive('a')
+            resetLive('a')
             calls = []
             let r = await rotateClaude({ ...opt, funGetQuota: quota({ a: [win(100)], b: [win(100)], c: [win(5)] }), ...o })
             assert.strict.equal(r.action, 'switched', JSON.stringify(o))

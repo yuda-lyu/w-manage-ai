@@ -10,10 +10,11 @@ import getQuotaClaude from 'w-dispatch-ai/src/quota/getQuotaClaude.mjs'
 import { getClaudePaths } from './claudePaths.mjs'
 import { withDirLocks } from './dirLock.mjs'
 import { readJsonFile, writeTextAtomic, normEmail, isEmail, slotDirOf, readSlot, getCredInfo } from './claudeStore.mjs'
-import { getActiveClaude, switchClaude, readAllSlots } from './claudeAccounts.mjs'
+import { getActiveClaude, switchClaude, readAllSlots, detectExternal } from './claudeAccounts.mjs'
+import { isStale } from './claudeActive.mjs'
 import { getBlocked, getUntil, getUsedMax, getQuota } from './claudeQuota.mjs'
 import { isSingle, singleReason } from './claudeMulti.mjs'
-import { readSwitchLogOpt } from './claudeSwitchLog.mjs'
+import { readSwitchLogOpt, appendSwitchNote, safeEmail } from './claudeSwitchLog.mjs'
 import { registerWatch, heartbeatWatch, unregisterWatch, readStopRequest, removeStopRequest } from './claudeWatch.mjs'
 
 
@@ -50,7 +51,8 @@ function parseRotateOpt(opt, fn) {
  *
  * 額度以w-dispatch-ai之getQuotaClaude唯讀查詢, 不刷新權杖、不送推論請求.
  * 預設門檻99.5%: 額度端點之精確值為小數一位, 真到100%時進行中之請求已會被拒; 提早0.5%換之代價至多0.5%之週額度.
- * 切換後, 以原帳號開始而仍開啟之Claude Code互動session不能接續(Claude Code 2.1.346起); 切換之步驟記於切換日誌(見switchClaude).
+ * 切換後已開啟之Claude Code session能否接續取決於環境變數CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG(見getSessionHint); 切換之步驟記於切換日誌(見switchClaude).
+ * 每次執行先偵測未經本套件之切換(見claudeActive); 槽位標記「可能過期」之候選略過(state為'stale', 不查額度).
  * 候選依清單順序自使用中帳號之下一個起算: 先取已知未達門檻者; 皆無時取額度未知者(其access token已過期, 切換後由Claude Code自行刷新, 下一輪再查); 已知達門檻者於其重置時刻前不再查.
  * 清單內(或未給emails時之全部槽位)不足2個帳號即不動作(action為'single').
  * 各參數皆決定是否改寫使用中之憑證, 給了而無效即reject, 不改用預設.
@@ -73,6 +75,9 @@ async function rotateClaude(opt) {
 async function rotateWith(cfg) {
     let { p } = cfg
 
+    //偵測未經本套件之切換(見claudeActive), 須在讀槽位之前, 使候選帶得到「可能過期」標記
+    let notes = await detectExternal(p, cfg.switchLog)
+
     //清單: 未給emails取全部有效槽位(每次重讀), 給了則槽位須先備妥, 缺者一次列出
     let emails = cfg.emails
     let slots = {}
@@ -86,7 +91,7 @@ async function rotateWith(cfg) {
         }
     }
     if (isSingle(emails.length)) {
-        return { action: 'single', from: '', to: '', usedPercent: null, reason: singleReason(emails.length), candidates: [], warnings: [], accounts: emails.length }
+        return { action: 'single', from: '', to: '', usedPercent: null, reason: singleReason(emails.length), candidates: [], warnings: notes, accounts: emails.length }
     }
     if (cfg.emails !== null) {
         let missing = []
@@ -112,10 +117,11 @@ async function rotateWith(cfg) {
     }
     catch (err) {
         if (/^lock busy: _rotate\.lock/.test(err.message)) {
-            return { action: 'busy', from: '', to: '', usedPercent: null, reason: 'another rotation is running', candidates: [], warnings: [] }
+            return { action: 'busy', from: '', to: '', usedPercent: null, reason: 'another rotation is running', candidates: [], warnings: notes }
         }
         throw err
     }
+    r.result.warnings.unshift(...notes)
     if (r.compromised.length > 0) {
         r.result.warnings.push(`lock taken over while held: ${r.compromised.join(', ')}`)
     }
@@ -162,6 +168,10 @@ async function core({ p, emails, threshold, includeScoped, funGetQuota, slots, s
     let to = ''
     for (let e of order) {
         let info = getCredInfo(slots[e].cred)
+        if (isStale(slots[e])) {
+            res.candidates.push({ email: e, state: 'stale' })
+            continue
+        }
         if (info.refreshTokenExpiresAt && info.refreshTokenExpiresAt <= now) {
             res.candidates.push({ email: e, state: 'login-expired' })
             continue
@@ -199,8 +209,25 @@ async function core({ p, emails, threshold, includeScoped, funGetQuota, slots, s
         return res
     }
 
+    //略過之可能過期槽位於切換日誌寫明
+    let stale = res.candidates.filter((c) => c.state === 'stale').map((c) => safeEmail(c.email))
+    if (stale.length > 0) {
+        appendSwitchNote(switchLog, p.slotsRoot, `輪換略過可能過期之槽位: ${stale.join(', ')}; 改選 ${safeEmail(to)}`)
+    }
+
     //切換, 鎖內核對使用中帳號仍是判斷時者
-    let s = await switchClaude(to, { ...po, expectFrom: from, switchLog, claudeExe, trigger })
+    let s = null
+    try {
+        s = await switchClaude(to, { ...po, expectFrom: from, switchLog, claudeExe, trigger })
+    }
+    catch (err) {
+        if (err.code !== 'SLOT_STALE') {
+            throw err
+        }
+        //判斷之後才被標記可能過期者: 更新快照後重新挑選(每次至少多排除一個候選)
+        slots[to] = { ...slots[to], meta: { ...slots[to].meta, stale: true } }
+        return core({ p, emails, threshold, includeScoped, funGetQuota, slots, switchLog, claudeExe, trigger })
+    }
     res.warnings.push(...s.warnings)
     if (s.changed) {
         res.action = 'changed'

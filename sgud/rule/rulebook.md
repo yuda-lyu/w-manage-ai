@@ -17,8 +17,9 @@
 | R9 一台一個監看者 | 見下〈R9〉 | `src/claudeWatch.mjs`;`test/unit-watchClaude.test.mjs`、`test/unit-cliClaude.test.mjs` |
 | R10 開機常駐監看(選配) | 見下〈R10〉 | `src/claudeAutostart.mjs`、`src/cliAutostart.mjs`;`test/unit-claudeAutostart.test.mjs` |
 | R11 切換步驟日誌 | 見下〈R11〉 | `src/claudeSwitchLog.mjs`、`src/claudeAccounts.mjs`;`test/unit-switchLog.test.mjs` |
-| R12 切換後之提示 | 見下〈R12〉 | `src/claudeSwitchLog.mjs`、`src/cliSwitch.mjs`、`src/cliRotate.mjs`;`test/unit-switchLog.test.mjs`、`test/unit-cliClaude.test.mjs` |
-| R13 本機事件通知 | 見下〈R13〉(與 Claude 多帳號各規則無關,獨立功能) | `src/event*.mjs`、`src/cliEvent.mjs`、根目錄 `event*.mjs`;`test/unit-eventInbox.test.mjs`、`test/unit-eventHook.test.mjs`、`test/unit-eventHub.test.mjs`、`test/unit-eventCli.test.mjs` |
+| R12 切換後之提示 | 見下〈R12〉 | `src/claudeSwitchLog.mjs`、`src/cliSwitch.mjs`、`src/cliRotate.mjs`;`test/unit-switchLog.test.mjs`、`test/unit-cliClaude.test.mjs`、`test/unit-claudeActive.test.mjs` |
+| R13 本機事件通知 | 見下〈R13〉(與 Claude 多帳號各規則無關,獨立功能) | `src/event*.mjs`、`src/cliEvent.mjs`、根目錄 `event*.mjs`;`test/unit-eventInbox.test.mjs`、`test/unit-eventHook.test.mjs`、`test/unit-eventHub.test.mjs`、`test/unit-eventCli.test.mjs`、`test/unit-eventOwner.test.mjs` |
+| R14 外部切換偵測與槽位可能過期 | 見下〈R14〉 | `src/claudeActive.mjs`、`src/claudeAccounts.mjs`、`src/claudeRotate.mjs`、`src/cliList.mjs`;`test/unit-claudeActive.test.mjs` |
 
 ### R11 切換步驟日誌
 
@@ -35,15 +36,29 @@
 
 ### R12 切換後之提示
 
-- **理由**:Claude Code 2.1.346 起,session 綁定其開始時之帳號(紀錄檔之 `session-owner`);整台換帳號後,以原帳號開始而仍開啟之互動 session 不能接續(2.1.347 起 VS Code 改為先詢問),要續用須 `/fork` 或開新 session;`claude -p` 以 `--resume`/`--continue` 續接他帳號開始之 session 須加 `--allow-account-switch`(官方 changelog).新開之 session 與不續接之 `claude -p` 不受影響.
-- **文字單一常數** `SESSION_HINT`(`src/claudeSwitchLog.mjs`);實際切換成功後(`switched`,非 `already`、`changed`)`claudeSwitch.mjs`、`claudeRotate.mjs` 各印一行,切換日誌亦記一行.命令列之既有輸出行與離開碼不變(只增行).
-- **盤點**:`git grep --untracked -n "SESSION_HINT" src/`(定義一處,使用者為 `cliSwitch.mjs`、`cliRotate.mjs` 與日誌本身).
+- **理由**(2026-12-18 實測,取代前版「已開啟之 session 不能接續」):session 紀錄檔記其開始時之帳號(`session-owner`);環境變數 `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` 生效者,切換後已開啟之 session 於新帳號接續;未生效者,命令列互動 session 停在帳號選單(Exit／Change login／Copy／Continue and don't ask again),`claude -p` 以 `--resume`/`--continue` 續接他帳號開始之 session 須加 `--allow-account-switch`.新開之 session 與不續接之 `claude -p` 不受影響.
+- **文字單一擁有者** `getSessionHint(env)`(`src/claudeSwitchLog.mjs`):附**本行程所見**之該變數值(`(未設)`、`(空字串)`、值;控制字元換空白、超過 32 字截短);實際切換成功後(`switched`,非 `already`、`changed`)`claudeSwitch.mjs`、`claudeRotate.mjs` 各印一行,切換日誌亦記一行.命令列之既有輸出行與離開碼不變(只增行).
+- **盤點**:`git grep --untracked -n "getSessionHint" src/`(定義一處,使用者為 `cliSwitch.mjs`、`cliRotate.mjs`、`claudeAccounts.mjs` 之日誌行).
+
+### R14 外部切換偵測與槽位可能過期
+
+- **理由**:擴充功能或 `/login` 之切換不經本套件,切離帳號最新之權杖未寫回槽位;其後以槽位換回即裝入可能已失效之 refresh token.
+- **紀錄**:`<slotsRoot>/_active.json`,以憑證檔路徑(Windows 不分大小寫)分筆 `{ email, accountUuid, at }`,不含權杖;讀寫以 `<slotsRoot>/_active.lock`(資料夾鎖,殘留 10 秒)保護.寫入者:`switchClaude`(成功與已是該帳號兩路之前者;已是該帳號者由偵測更新)、偵測本身(紀錄不存在、毀損或不符時).
+- **偵測點**:`listClaude`、`captureClaude`、`rotateWith`(每次輪換,含監看之每次檢查)、`switchClaude`(於鎖內).判定一律於 Claude Code 之憑證鎖與設定鎖內重讀;鎖外只做不寫檔之初判(`needsDetect`),無不符不取鎖.槽位根不存在時不判定、不建夾.`listClaude`、`captureClaude`、`rotateWith` 之偵測失敗不中斷(記切換日誌,下次再判);`switchClaude` 之偵測失敗即中止切換(目標可能正是應標記者).
+- **標記**:使用中帳號與紀錄不符 ⇒ 紀錄中之先前帳號槽位 `meta.json` 加 `stale: true`、`staleAt`;紀錄之後才以 `claudeLogin` 寫入之槽位(`source: 'login'` 且 `savedAt` 晚於紀錄)不標記;標記失敗即拋錯且不更新紀錄.
+- **清除**:任何重寫槽位者(`writeSlot`:`login`、`capture`、`switch-out`)重寫 `meta.json`,標記隨之消失.
+- **使用**:`switchClaude` 拒絕切到標記之槽位(目前使用中帳號即目標者除外;**不設強制旗標**;訊息含 `claudeLogin`、`claudeCapture`);`rotateClaude` 之候選 `state: 'stale'`(不查額度);`listClaude` 之列 `stale: true`(只於標記時帶此鍵)、`switchable: false`,`claudeList.mjs` 標 `[可能過期]` 並印 `STALE_REMEDY`.`switchClaude` 寫入之目標憑證以鎖內重讀者為準(鎖外讀取後 `claudeLogin` 可能已改寫,重讀後無效即拒).`rotateClaude` 略過之槽位於切換日誌寫一行(`輪換略過可能過期之槽位: …; 改選 …`);判斷之後、切換之前才被標記者(`switchClaude` 拋 `code: 'SLOT_STALE'`)更新快照後重新挑選,不以錯誤結束.
+- **取用之欄位**(不讀、不印任何權杖值):憑證檔 `claudeAiOauth.accountUuid`(經 `getCredInfo`,該函式另只判 `accessToken`、`refreshToken` 是否為非空字串);全域設定 `oauthAccount.emailAddress`、`oauthAccount.accountUuid`;槽位 `meta.json` 之 `source`、`savedAt`、`stale`;紀錄之 `email`、`accountUuid`、`at`.
+- **標記與鎖推演**(skill role-coder-for-validate Step 6):紀錄寫入原子(暫存加改名);毀損即重建並警告(其前之外部切換偵測不到);`_active.lock` 只包讀-判-寫之毫秒級臨界區;中止於標記之後、紀錄更新之前,下次重判重標(冪等).
+- **已知限制**:兩次本套件操作之間 A→B→A 偵測不到;紀錄建立前之切換偵測不到.
+- **盤點**:`git grep --untracked -n -E "detectSwitch\(|detectExternal\(|recordSwitch\(|isStale\(" -- src`(偵測站點:`claudeAccounts.mjs` 之 `captureClaude`、`listClaude`、`switchClaude`,`claudeRotate.mjs` 之 `rotateWith`;`isStale` 之使用者:`listClaude`、`switchClaude`、`rotate` 候選迴圈).
 
 ### R6 自動輪換
 
 - **資料來源**:以 w-dispatch-ai 之 `getQuotaClaude` 唯讀查額度(`opt.funGetQuota` 可注入外部額度來源,供測試以虛擬額度驗證切換).
 - **門檻**:任一全帳號視窗(5 小時、7 天)之使用率大於等於門檻即換,**預設 99.5%**(單一模型視窗預設不計,`includeScoped` 才計).
-  - **理由(1.0.4,由 100 改為 99.5)**:額度端點之精確值為小數一位,真到 100 時進行中之請求已會被拒;提早 0.5% 換之代價至多 0.5% 週額度.換帳號對新開之 session 與不續接之 `claude -p` 不中斷(見 `sgud/exp/experience.md` 一);2.1.346 起,以原帳號開始而仍開啟之互動 session 不能接續(R12、`sgud/exp/experience.md` 三).
+  - **理由(1.0.4,由 100 改為 99.5)**:額度端點之精確值為小數一位,真到 100 時進行中之請求已會被拒;提早 0.5% 換之代價至多 0.5% 週額度.換帳號對新開之 session 與不續接之 `claude -p` 不中斷(見 `sgud/exp/experience.md` 一);已開啟之 session 能否接續取決於環境變數(R12).
+- **候選之略過**:`login-expired`(登入過期)、`stale`(槽位可能過期,R14)、`blocked`(已達門檻帳本),皆不查額度.
 - **清單**:`opt.emails` 選用.未給(`undefined`、`null`)時取全部槽位(順序同 `listClaude`,憑證無效者不取),**每次檢查重讀槽位**,其後新登入之帳號自動納入;給了而無效(非陣列、含非 email 項、含未收錄者)仍拒.清單內之 email 依序、重複者只取一次.
 - **帳號不足**:有效帳號(清單內且憑證有效)不足 2 個時**不動作**,回傳 `action: 'single'`、`reason`(寫明帳號數)與 `accounts`(帳號數).此判斷唯一擁有者為 `src/claudeMulti.mjs`(`MIN_ACCOUNTS`、`isSingle`、`singleReason`),輪換內由 `rotateWith` 於取得清單後、查額度之前判定(故不查額度、不取鎖、不動檔).
 - **不動作情形**:查不到使用中帳號之額度、使用中帳號不在清單、判斷期間已被他方切換者皆不動作.
@@ -100,13 +115,17 @@
 **語意**
 
 - **發布(`eventSend`)**:QoS 1,**PUBACK 後才 resolve**,預設 5 秒逾時、不重試;逾時或中樞不可連即失敗(離開碼 1),事件不視為已送出.內容(UTF-8)≤ 16 KiB、`meta` 序列化後 ≤ 4096 位元組、`type` 1～64 字元不含空白與控制字元、`id` 須英數起首、其後英數底線連字號(1～128;不得以底線起首,以免與收件匣內之 `_notified.json`、`_hubdown.json` 相撞)、對象名為英數底線連字號 1～64(不含小數點、斜線;`_all` 只可發布不可接收).排程(`--at`、`--after-min`)事件由中樞存入 `timers.json`,到期以 QoS 1 轉發並於成功後才自檔移除,中樞重啟後重載;`time` 為實際轉發時間(非排定時間).
-- **接收(`openReceiver`)**:固定 clientId `event-<對象>` 之持久 session,訂閱 `event/<對象>` 與 `event/_all`;**二段確認**——事件先以「暫存名再改名」寫入 `inbox/<對象>/<id>.json`,寫入成功才確認(MQTT ack),寫入失敗不確認而於重連後重送;以 `id` 去重(收件匣已有者為 `dup`、`_done/` 已有者為 `done-already`,皆確認但不重寫、不再通知);不合事件形狀之訊息記錄後丟棄並確認(重送亦不會變合法).**接收端須在線(或事後重連)事件才會落入收件匣**,離線期間事件留在中樞.
+- **接收(`openReceiver`)**:固定 clientId `event-<對象>` 之持久 session,訂閱 `event/<對象>` 與 `event/_all`;**二段確認**——事件先以「暫存名再改名」寫入 `inbox/<對象>/<id>.json`,寫入成功才確認(MQTT ack),寫入失敗不確認而於重連後重送;以 `id` 去重(收件匣已有者為 `dup`、`_done/` 已有者為 `done-already`,皆確認但不重寫;`dup` 仍通知呼叫端——中樞已代收者——是否再印由 `_notified.json` 決定;`done-already`、`closed` 不通知);不合事件形狀之訊息記錄後丟棄並確認(重送亦不會變合法).**接收端須在線(或事後重連)事件才會落入收件匣**,離線期間事件留在中樞.
 - **確認(`eventAck`)**:收件匣檔移入 `_done/`,**修改時間更新為確認當下**(保留 7 天自確認時起算;改名不改修改時間,不更新則久未確認者一確認即於下次清除被刪);`_done/` 於接收端啟動時清除逾期者.
 - **通知判準(`dueEvents`)**:從未通知者,以及通知後已逾 `remindMs`(`--remind-min`,預設 30 分鐘)仍未確認者(標為提醒);通知時間記於 `inbox/<對象>/_notified.json`.
 - **對象鎖**:同一對象同時只容一個接收端(`eventWait`、`eventStream`、hook 共用 `locks/<對象>.lock`,排他建立之鎖檔含 pid 與持有者識別,持有期間每 5 秒更新);持有者行程不存在或鎖檔逾 30 秒未更新者為殘留,可被後到者接手(先改名移開再核對內容,不誤刪他方新建之鎖);已有持有者之第二個接收端回報 `busy`(離開碼 4,hook 為 0).
+- **交接(`--handover`)**:新接收端見持有者即原子寫 `locks/<對象>.handover`(`{ holder, by, at }`;持有者換人即改寫,取得後移除自己寫的);持有者之心跳(5 秒)讀到指名自己且請求行程存活之請求即自行結束(不殺行程),`timeoutMs` 10 秒內取不到鎖即回 `busy`.`eventStream` 持有者結束前不輸出也不記通知時間尚未印出之事件,由新接收端取得;`eventWait`/hook 持有者回 `handover`(`eventWait` 離開碼 4、hook 0).
+- **對象名綁定專案**:擁有者記於 `<事件根>/owners/<對象>.json`(`{ project, claimedAt }`;釋放後 `{ closedAt }`,其後認領者保留 `closedAt`).專案根 = `--owner` 明給者,否則 hook 模式之 `CLAUDE_PROJECT_DIR`,否則 cwd 往上最近含 `.git` 之夾(無則起點);比對鍵 = `resolve` → `realpath` → 去尾端分隔字元 → win32 不分大小寫.取鎖前與取鎖後各查一次,他專案即 `owner`(離開碼 5),不建鎖不碰收件匣;等待交接期間對象改屬他專案者不再要求持有者交接(`canAsk`),回 `owner`;`--owner` 為呼叫端明示之專案根(非存取控制,本綁定防的是不同專案誤用同名);紀錄讀不到、毀損或形狀不符即拋錯(不當成無擁有者),訊息指向 `--close-target`.既有收件匣無紀錄者,第一個訂閱者成為擁有者.
+- **釋放(`closeTarget` / `eventAck --close-target`)**:只有擁有者專案(或無紀錄、紀錄毀損)可做;以 handover 取得鎖(持有者自行結束,取不到回 `busy`),**先寫 `{ closedAt }` 再移** 收件匣內發布時間 ≤ `closedAt` 之事件入 `_done/`(其後發布者留給下一個訂閱者),清 `_hubdown.json`;`writeInbox` 丟棄發布時間 ≤ `closedAt` 之事件(`closed`),`dueEvents` 亦不交付(寫入與釋放交錯而落檔者);已排程之事件不取消.`dueEvents` 只交付 `target` 等於本對象或 `_all` 之事件(僅大小寫不同之對象名共用收件匣夾);`writeInbox` 改名就位後再核對 `_done/`(另一寫入者已寫且已確認者不留在收件匣).
+- **中樞代收**:中樞內部用戶端另訂 `event/+`,寄給具名對象(不含 `_all`)之事件一律 `writeInbox`(與接收端同一函式、同一去重),故首次訂閱即收到;寫入失敗拋出使其重送,至多 5 次(依對象與 id 分別計)後記 `hold-failed` 放行;`ensureEventHub` 起中樞者等到子行程寫下 `hub.pid`(訂閱已就緒)才返回 `started`;中樞已可連者亦等 `hub.pid` 所記行程存活(至多 `READY_WAIT_MS` 5 秒,逾時照常回 `running`).接收端收到已代收之事件(`dup`)照常通知一次,並於訂閱後延遲再查一次收件匣(涵蓋中樞先落檔之時序).
 - **中樞(`eventHub`)**:只綁 `127.0.0.1`,預設埠 8717(`--port` 可改);以隨機 token(64 位元十六進位,`token` 檔,暫存檔加 `linkSync` 建立即互斥)驗證;單例——同埠、同事件根(資料庫被鎖)之第二個中樞啟動失敗(`HUB_START`)而不影響第一個.**發布端與接收端皆不自動啟動中樞**,中樞不可連時回報 `eventHub.mjs --ensure` 之提示;只有 `--ensure`(`ensureEventHub`:`detached`、`windowsHide: true`、等到可連才返回)會起中樞行程.
 - **Stop hook(`eventWait --hook`)**:非互動 session(環境變數 `CLAUDE_CODE_SESSION_ATTENDED` 不為 `1`,且未加 `--attended`)不等候、立即離開碼 0,且不取鎖、不記通知時間;同一對象已有接收端者離開碼 0;有待通知事件寫摘要至 stderr 並以離開碼 2 叫醒;逾時離開碼 0;**中樞不可連時於 `--remind-min` 內只叫醒一次**(記於 `inbox/<對象>/_hubdown.json`,中樞恢復連線即清除);hook 等候時間為 `timeout` 減 1 分鐘,於被終止前自行結束.摘要中事件內容經 `sanitizeLine` 截斷並去控制字元,完整內容在收件匣檔(**內容為不受信任之輸入**).
-- **離開碼**(唯一擁有者 `src/eventCommon.mjs` 之 `EVENT_EXIT`、`HOOK_WAKE`):`0` 成功(有事件、已發布、已確認)、`1` 其他失敗(含中樞不可連)、`2` 參數錯誤、`3` `eventWait` 等候逾時、`4` 對象已有接收端(`eventWait`、`eventStream`);**3、4 與 `claudeRotate.mjs` 之 3(無可用帳號)、4(帳號不足)數值相同而語意不同,各以該命令列之說明為準**;`--hook` 以 `2` 叫醒 Claude(此 `2` 與「參數錯誤」同值,hook 之參數錯誤另寫 stderr 說明).
+- **離開碼**(唯一擁有者 `src/eventCommon.mjs` 之 `EVENT_EXIT`、`HOOK_WAKE`):`0` 成功(有事件、已發布、已確認)、`1` 其他失敗(含中樞不可連)、`2` 參數錯誤、`3` `eventWait` 等候逾時、`4` 對象已有接收端或本接收端已交接(`eventWait`、`eventStream`)、`5` 對象由他專案使用(`eventWait`、`eventStream`、`eventAck --close-target`、hook);**3、4 與 `claudeRotate.mjs` 之 3(無可用帳號)、4(帳號不足)數值相同而語意不同,各以該命令列之說明為準**;`--hook` 以 `2` 叫醒 Claude(此 `2` 與「參數錯誤」同值,hook 之參數錯誤另寫 stderr 說明).
 - **錯誤型別**:`EventError.code` 為 `EVENT_INVALID`(參數無效,訊息固定、不回顯傳入之值)、`HUB_UNREACHABLE`、`HUB_TIMEOUT`、`HUB_START`、`EVENT_IO`;對象已有接收端不是錯誤,以結果之 `state: 'busy'` 回傳.
 - **參數**:opt 經 wsemi `getOptReader`,`port`、`eventRoot` 給了而無效即拋錯(不改用預設——改用預設會使事件送往另一個服務或寫到別處);其餘依各函式 JSDoc.
 - **匯出**:事件函式不在 `WManageAi.mjs` 與預建 `dist/`(經 w-pubsub 依賴 MQTT 與 LevelDB 原生模組,併入 UMD bundle 使其由 165 KB 增至 772 KB 且載入失敗),改由 `src/WManageAiEvent.mjs`(以 `w-manage-ai/src/WManageAiEvent.mjs` 匯入)提供.
@@ -115,26 +134,28 @@
 - **hook 設定與路徑參數之驗證**:`getEventHookConfig` 與命令列同規則——`timeoutSec` 120～86400 之整數(等候時間為其減 1 分鐘、至少 1 分鐘,故下限為 120;60 秒者等候時間會與 hook 之 timeout 相等)、`remindMin` 0～525600、`port` 1～65535、`eventRoot` 非空;命令以雙引號包住路徑,故 node、腳本、事件根路徑含 `"`、反引號、`$`、`%` 或控制字元者拒絕(`EVENT_INVALID`;命令列為用法錯誤、離開碼 2).命令列之 `--event-root` 空字串拒絕(`path.resolve('')` 為目前之工作目錄).
 - **檔案配置**(事件根預設 `~/.w-manage-ai/event`,`--event-root` 可覆寫):`token`、`db/`(中樞持久化)、`hub.log`(逾 1 MB 輪替)、`hub.pid`、`timers.json`、`locks/<對象>.lock`、`inbox/<對象>/{<id>.json,_done/,_notified.json,_hubdown.json}`.
 
-**站點全集與判準**(盤點指令於 2026-12-17 實跑,命中數與下列相符;指令改動後須重跑核對)
+**站點全集與判準**(盤點指令於 2026-12-18 實跑,命中數與下列相符;指令改動後須重跑核對)
 
 | 規則 | 盤點指令 | 命中 | 判準 |
 |---|---|---|---|
-| 只綁本機 | `git grep --untracked -n -F -e 'mqtt://${HOST}' -e 'host: HOST' -- 'src/event*.mjs' src/cliEvent.mjs` | 5(`eventClient:73`、`eventHub:48`、`eventHub:102`、`eventReceiver:41`、`eventSend:71`) | 全部經 `HOST`(`eventCommon.mjs`,`127.0.0.1`)——已套 5/5 |
+| 只綁本機 | `git grep --untracked -n -F -e 'mqtt://${HOST}' -e 'host: HOST' -- 'src/event*.mjs' src/cliEvent.mjs` | 5(`eventClient:73`、`eventHub:56`、`eventHub:137`、`eventReceiver:42`、`eventSend:71`) | 全部經 `HOST`(`eventCommon.mjs`,`127.0.0.1`)——已套 5/5 |
 | 無對外位址 | `git grep --untracked -c -E "0\.0\.0\.0\|host: '::'" -- 'src/event*.mjs' src/cliEvent.mjs` | 0 檔 | 應為 0 |
-| 不自動啟動 | `git grep --untracked -n -E "child_process\|spawn\(\|execFile\|fork\(" -- 'src/event*.mjs' src/cliEvent.mjs` | 2(`eventHub.mjs:3`、`:244`) | 起行程只在 `ensureEventHub`;`git grep --untracked -n "ensureEventHub(" -- src 'event*.mjs'` 之呼叫者只有 `cliEvent.mjs:179`(`--ensure`)——已套 |
-| QoS 1 | `git grep --untracked -n -E "\.publish\(\|\.subscribe\(" -- 'src/event*.mjs'` | 4(發布 `eventHub:148`、`eventSend:95`;訂閱 `eventHub:172`、`eventReceiver:84`) | 皆 QoS 1——已套 4/4 |
-| 二段確認 | `git grep --untracked -n "handleMessage" -- 'src/event*.mjs'` | 2(`eventHub:107`、`eventReceiver:46`) | 皆於處理成功後才返回(確認);失敗拋出使其重送——已套 2/2 |
-| 對象鎖 | `git grep --untracked -n "acquireTargetLock(" -- src` | 3(定義 `eventInbox:211`;呼叫 `eventWait:51`〔`waitEvent`,hook 經此〕、`eventWait:138`〔`streamEvent`〕) | 接收端只經此二函式——已套 |
-| hook 之互動判定 | `git grep --untracked -n "SESSION_ATTENDED" -- src` | 1 檔(`eventHook.mjs` 之 `ATTENDED_ENV`) | 讀取點唯一;根目錄 `eventWait.mjs`、`eventHookConfig.mjs` 之 2 處為說明註解 |
-| 不寫設定檔 | `git grep --untracked -n -E "settings(\.local)?\.json" -- 'src/event*.mjs' src/cliEvent.mjs 'event*.mjs'` | 2(`cliEvent.mjs:484`、`eventHook.mjs:105`) | 皆為說明文字,無寫入——已套 |
+| 不自動啟動 | `git grep --untracked -n -E "child_process\|spawn\(\|execFile\|fork\(" -- 'src/event*.mjs' src/cliEvent.mjs` | 2(`eventHub.mjs:3`、`:301`) | 起行程只在 `ensureEventHub`;`git grep --untracked -n "ensureEventHub(" -- src 'event*.mjs'` 之呼叫者只有 `cliEvent.mjs:202`(`--ensure`,另一命中為定義)——已套 |
+| QoS 1 | `git grep --untracked -n -E "\.publish\(\|\.subscribe\(" -- 'src/event*.mjs'` | 4(發布 `eventHub:187`、`eventSend:95`;訂閱 `eventHub:211`、`eventReceiver:85`) | 皆 QoS 1——已套 4/4 |
+| 二段確認 | `git grep --untracked -n "handleMessage" -- 'src/event*.mjs'` | 2(`eventHub:142`、`eventReceiver:47`) | 皆於處理成功後才返回(確認);失敗拋出使其重送(中樞代收有次數上限)——已套 2/2 |
+| 對象鎖與擁有者 | `git grep --untracked -n -E "acquireTargetLock(Handover)?\(" -- src` | 7(定義 `eventInbox:244`、`:383`;`acquireTargetLockHandover` 內部 2;呼叫 `eventWait:39`、`:40`〔`takeLock`,接收端經此〕、`eventWait:346`〔`closeTarget`〕) | 接收端只經 `takeLock`(取鎖前後查擁有者)——已套 |
+| 擁有者紀錄 | `git grep --untracked -n -E "readOwner\(\|claimOwner\(\|releaseOwner\(\|closedBefore\(" -- src` | 11(`eventOwner` 定義與內部 5;`eventInbox:24`、`:98`;`eventWait:33`、`:47`、`:332`、`:358`) | 寫入只在 `claimOwner`(取鎖後)、`releaseOwner`(取鎖後);`closedBefore` 之兩處為寫入端(`writeInbox`)與交付端(`dueEvents`)之釋放時刻守門——已套 |
+| hook 之互動判定 | `git grep --untracked -n "SESSION_ATTENDED" -- src` | 1 檔(`eventHook.mjs` 之 `ATTENDED_ENV`) | 讀取點唯一;其餘命中為說明註解 |
+| 不寫設定檔 | `git grep --untracked -n -E "settings(\.local)?\.json" -- 'src/event*.mjs' src/cliEvent.mjs 'event*.mjs'` | 2(`cliEvent.mjs:564`、`eventHook.mjs:114`) | 皆為說明文字,無寫入——已套 |
 | 不碰憑證 | `git grep --untracked -n -i -E "credentials\|\.claude\.json\|claudePaths\|claudeAccounts\|slotsRoot" -- 'src/event*.mjs' src/cliEvent.mjs src/WManageAiEvent.mjs 'event*.mjs'` | 0 | 應為 0 |
 | 預建 bundle 不含事件 | `git grep -n -i "event" -- src/WManageAi.mjs`;`git status --short -- dist` | 0;無變更 | 應為 0 與空 |
 | 根目錄命令列 | `ls event*.mjs`;`git grep --untracked -n -E "exitCode\|process\.exit" -- 'event*.mjs'` | 6 檔;`process.exitCode = await run…Cli` 6 處,`setTimeout(() => process.exit(), 5000).unref()` 4 處(`eventHub`、`eventSend`、`eventStream`、`eventWait`;`eventAck`、`eventHookConfig` 不連網故無) | 進入點只解析並呼叫 `run…Cli`(`src/cliEvent.mjs`)——已套 |
-| 測試不碰真實事件根 | `git grep --untracked -n "homedir" -- test/unit-event*.test.mjs test/tools/eventFixture.mjs`;`git grep --untracked -n -E "['\"]\./tmp\|/tmp/\|tmpdir" -- test/unit-event*.test.mjs test/tools/eventFixture.mjs` | 2(`unit-eventCli:70` 斷言夾具之事件根不是真實者、`unit-eventInbox:48` 只讀路徑計算);0 | 夾具於 `test/_tmp/<案名>-*` 建假家目錄,命令列子行程之 `USERPROFILE`、`HOME` 指向它;不用預設埠與 8899(`unit-eventCli`「夾具之事件根在暫存假家目錄…」案斷言) |
+| 測試不碰真實事件根 | `git grep --untracked -n "homedir" -- test/unit-event*.test.mjs test/tools/eventFixture.mjs`;`git grep --untracked -n -E "['\"]\./tmp\|/tmp/\|tmpdir" -- test/unit-event*.test.mjs test/tools/eventFixture.mjs` | 2(`unit-eventCli` 斷言夾具之事件根不是真實者〔以 `os.userInfo().homedir`〕、`unit-eventInbox` 只讀路徑計算);0 | 夾具於 `test/_tmp/<案名>-*` 建假家目錄,命令列子行程之 `USERPROFILE`、`HOME` 指向它;不用預設埠與 8899(`unit-eventCli`「夾具之事件根在暫存假家目錄…」案斷言) |
+| 測試行程內亦不碰真實家目錄(事件類與帳號類) | `npx mocha test/unit-testHome.test.mjs` | 15 個 `test/*.test.mjs` 之第一個 import 皆為 `./tools/testHome.mjs` | 行程內呼叫漏給 `eventRoot`、`slotsRoot`、`configDir` 者須落在 `test/_tmp/home-*`;新增測試檔須照做(守門案自動抓出);`testHome.mjs` 只可依賴 Node 內建模組.起因:一案把 `runHook(cfg, env, opt)` 寫成 `runHook(cfg, opt)`,選項落空而用了真實事件根與預設埠 |
 
 **已知限制**
 
-1. **首次訂閱前發布之事件遺失**:持久 session 於對象首次訂閱時才建立,之前發布至 `event/<對象>` 者無人接收(`event/_all` 同);須先讓接收端(`eventWait`、`eventStream` 或程式庫之 `openReceiver`)對該對象啟動過一次.
+1. **代收之範圍**:中樞代收寄給具名對象之事件,故首次訂閱前者不遺失;`event/_all` 不代收(對象集合無法事先得知,只送達當時已建立持久 session 者);代收須中樞為本版(舊版中樞執行中須結束後重起);中樞第一次啟動時於內部訂閱建立前之極短時間內發布者仍可能遺失(`ensureEventHub` 等到 `hub.pid` 寫出才返回).
 2. **一個對象一個接收端**;第二個回報 `busy`.hook 行程於 Claude session 被強制結束(如 `taskkill`)時可成孤兒,持有該對象鎖至其 `timeout` 結束——期間新 session 之 hook 因 `busy` 而離開碼 0、不叫醒;以對象鎖檔內之 pid 結束該行程即可(持有者行程已不存在之鎖立即視為殘留、可接手).
 3. 排程事件之 `time` 為實際轉發時間,非排定時間.
 4. 互動判定依 `CLAUDE_CODE_SESSION_ATTENDED`(Claude Code 2.1.351 實測:互動 `1`、`claude -p` 為 `0`);`CLAUDE_CODE_ENTRYPOINT` 會由 VS Code 外掛繼承而不可靠;VS Code 外掛內互動 session 之值未實測,可加 `--attended` 強制.
@@ -142,13 +163,20 @@
 6. `eventStream` 未以真實 `Monitor` 實測(以子行程讀其 stdout 驗行為);asyncRewake 於事件在回合進行中抵達時之行為未測;連續叫醒實測 11 次(Claude Code 2.1.351,`--model haiku`)未見上限.
 7. 對象名與 `id` 區分大小寫(主題、clientId),但於不分大小寫之檔案系統(Windows 之 NTFS 實測 `Main` 與 `main` 為同一資料夾)上,僅大小寫不同者共用收件匣資料夾與對象鎖;請固定同一寫法.Windows 之保留裝置名(`nul`、`CON`、`aux`、`com1`)作檔名與資料夾名於 Windows 11 實測可正常建立與改名,不另限制.
 8. 中樞已在執行而 `token` 檔被刪除或損毀時,`ensureEventHub` 起之新行程於 `startEventHub` 先 `ensureEventToken`(寫入新 token)後才因埠被占用而結束,原中樞仍以舊 token 運作而與檔不符;須結束原中樞(`hub.pid`)後重新 `--ensure`.程式未改(要改須先綁埠、後寫 token),待使用者裁示.
+9. 舊版之持有中接收端不理會 `--handover` 請求:新接收端等 10 秒後回忙碌,待舊接收端自行結束.
+10. 對象名綁定以專案根路徑比對:同一套件搬移或更名資料夾後,視為另一專案(以 `eventAck --close-target --owner <舊路徑>` 或刪除該 `owners/<對象>.json` 處置).
+11. 命名規則(`<專案名>`、`<專案名>_<任務>`)為慣例,程式不驗前綴是否本專案名;誤用同名由專案根綁定擋下.
+12. 中樞代收寫入失敗之重送晚於接收端啟動時之首次核對者,該事件至週期核對(60 秒)才通知,不遺失.
+13. `eventStream` 輸出函數拋錯(如 stdout 管線已斷)時,該批事件已記為已通知,至提醒間隔(30 分鐘)才再列出(本版未改,與 1.0.12 相同).
 
-**測試**(皆以真實中樞行程於自動選取之空閒埠、事件根在 `test/_tmp/` 之暫存夾;共 113 案,2026-12-17 以 `^\s*it\(` 逐檔計並與全套實跑之通過數相符〔基線 314 + 113 = 427〕)
+**測試**(皆以真實中樞行程於自動選取之空閒埠、事件根在 `test/_tmp/` 之暫存夾;事件類共 159 案,2026-12-18 以 `^\s*it\(` 逐檔計並與全套實跑之通過數相符〔帳號類 344 + 事件類 159 + 家目錄守門 3 = 506〕)
 
-- `test/unit-eventInbox.test.mjs`(41):常數與路徑、對象名與事件檢測、收件匣寫入去重與清單、通知判準、確認與保留、對象鎖(含另一行程持有、殘留、心跳、被換掉),及邊界、訊息與錯誤分支(常數值、`getEventPaths` 訊息、`buildEvent` 界線與 `meta` 不可序列化之訊息、`isEventShape` 之 `type`/`source`/`content` 界線、`writeInbox` 寫入前再驗事件形狀與對象名、`writeFileAtomic` 暫存名與清理、token 檔 `0o600`、`cleanDone` 保留界線、殘留鎖接手之競態與移開名、心跳持有者被換掉).
+- `test/unit-eventOwner.test.mjs`(37;其中 3 案為變異補案〔擁有者紀錄格式不合者不視為無主、釋放時刻之邊界等〕;外審補案含:釋放與寫入交錯、釋放期間發布、僅大小寫不同之對象名、代收與確認交錯、`--ensure` 就緒等候兩案、等待交接期間改屬他專案兩案、深層路徑之擁有者訊息、代收寫入失敗之重送與分別計數):專案根判定與比對鍵(`--owner`、`CLAUDE_PROJECT_DIR`、hook 之 `cwd`、git 根與 `package.json`;Windows 大小寫與分隔符)、擁有者認領與他專案拒絕(5)、同專案接手、`--close-target` 之擁有者限制與未確認事件之移轉、交接(`eventWait`、`eventStream`、hook;含無持有者與舊持有者自行結束)、中樞代收首次訂閱前之事件、代收不繞過綁定、參數錯誤訊息.
+
+- `test/unit-eventInbox.test.mjs`(44;含交接請求之指向與存活核對、交接等候預算 0、釋放時刻邊界):常數與路徑、對象名與事件檢測、收件匣寫入去重與清單、通知判準、確認與保留、對象鎖(含另一行程持有、殘留、心跳、被換掉),及邊界、訊息與錯誤分支(常數值、`getEventPaths` 訊息、`buildEvent` 界線與 `meta` 不可序列化之訊息、`isEventShape` 之 `type`/`source`/`content` 界線、`writeInbox` 寫入前再驗事件形狀與對象名、`writeFileAtomic` 暫存名與清理、token 檔 `0o600`、`cleanDone` 保留界線、殘留鎖接手之競態與移開名、心跳持有者被換掉).
 - `test/unit-eventHook.test.mjs`(11):`isAttended`、`formatHookSummary`(含 `type`、`source` 之控制字元與截斷)、`getEventHookConfig`(`timeoutSec` 120～86400 之界線與與等候時間之不變式、`remindMin` 上限、`port`、`eventRoot`、命令用路徑之字元限制、對象名之驗證與選項次序、預設值)之純函式案.
-- `test/unit-eventHub.test.mjs`(32):投遞與去重、離線補收、二段確認、中樞不可連與恢復(含 `holder`、`events`、提示字樣;逾時後不重試,只連一次)、逾時、等候結束時連線與鎖已釋放、排程與重啟重載(含計時器等待時間之界線、排程存檔失敗之不確認與重送)、單例、token、只綁本機、`ensureEventHub`、對象鎖、提醒判準、`eventStream`(含 `onEvents` 拋錯之 reject 與釋放、分鐘數逾計時器上限之封頂)、`ackEvent`、接收端斷線重連之預設間隔.
-- `test/unit-eventCli.test.mjs`(29):各命令列之參數錯誤表(含 `--event-root` 空字串對全部命令之拒絕)、內容邊界、發布/等候/確認/串流之子行程流程與離開碼、`eventHookConfig`(含以 shell 執行其命令、`--timeout-sec` 界線與訊息、設定片段驗證失敗為用法錯誤、`nodePath`/`scriptPath` 覆寫)、`eventWait --hook` 各狀態(非互動、互動、提醒、同對象、中樞不可連)、`eventHub --ensure`.
+- `test/unit-eventHub.test.mjs`(33):投遞與去重、離線補收、二段確認、代收時對象相符而形狀不符之訊息與 `_all` 廣播不寫入收件匣亦不重送、中樞不可連與恢復(含 `holder`、`events`、提示字樣;逾時後不重試,只連一次)、逾時、等候結束時連線與鎖已釋放、排程與重啟重載(含計時器等待時間之界線、排程存檔失敗之不確認與重送)、單例、token、只綁本機、`ensureEventHub`、對象鎖、提醒判準、`eventStream`(含 `onEvents` 拋錯之 reject 與釋放、分鐘數逾計時器上限之封頂)、`ackEvent`、接收端斷線重連之預設間隔.
+- `test/unit-eventCli.test.mjs`(34;含交接與釋放之輸出、`runHook` 之 `busy`／`handover` 回傳、擁有者紀錄寫不下):各命令列之參數錯誤表(含 `--event-root` 空字串對全部命令之拒絕)、內容邊界、發布/等候/確認/串流之子行程流程與離開碼、`eventHookConfig`(含以 shell 執行其命令、`--timeout-sec` 界線與訊息、設定片段驗證失敗為用法錯誤、`nodePath`/`scriptPath` 覆寫)、`eventWait --hook` 各狀態(非互動、互動、提醒、同對象、中樞不可連)、`eventHub --ensure`.
 - 真實 Claude Code 叫醒之證據(互動 ConPTY、`claude -p` 略過、連續 11 次)為手動實測,驅動腳本含本機路徑而不入庫;結果見 `sgud/state/state.md`〈事件通知〉.
 
 ## 單一擁有者
@@ -162,7 +190,9 @@
 | 命令列之離開碼、log 輪替、旗標解析、時間格式 | `src/cliCommon.mjs` |
 | 工作排程 XML 與 schtasks 輸出解析 | `src/claudeAutostart.mjs` |
 | 事件通知之常數(埠、主題、上限、離開碼)、路徑配置、對象名與事件檢測、中樞 token、`EventError` | `src/eventCommon.mjs` |
-| 事件收件匣(寫入去重、清單、通知判準、確認與清除)、對象鎖 | `src/eventInbox.mjs` |
+| 事件收件匣(寫入去重、清單、通知判準、確認與清除)、對象鎖與交接請求 | `src/eventInbox.mjs` |
+| 對象名之擁有者(專案根判定與比對鍵、認領、釋放、他專案拒絕之訊息) | `src/eventOwner.mjs` |
+| 外部切換之偵測、紀錄 `_active.json`、「可能過期」之標記與補救文字 | `src/claudeActive.mjs` |
 | 中樞(broker、排程計時、單例、`--ensure` 啟動) | `src/eventHub.mjs` |
 | 與中樞之連線輔助(逾時、探測、不可連之判斷) | `src/eventClient.mjs` |
 | 事件發布 | `src/eventSend.mjs` |

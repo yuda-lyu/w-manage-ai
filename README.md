@@ -18,10 +18,10 @@ A tool for managing multiple AI subscription accounts: login, switching, and aut
 - 適用:要開機後常駐監看(Windows 工作排程器,本套件只產 XML 與唯讀查詢,不自行註冊).
 - 適用:要讓本機之程式、排程或另一個 session 對某個互動中之 Claude Code session 發出事件,並在它閒置時叫醒它處理(本機 MQTT 中樞,只綁 127.0.0.1,見〈事件通知(本機)〉).
 - 前提:切換與輪換至少要登入 2 個帳號;不足 2 個時各函數與指令皆不動作並說明(輪換回傳 `action: 'single'`,指令離開碼 4).
-- 不適用:要讓已開啟之 Claude Code session 不中斷地改用另一帳號(自 Claude Code 2.1.346 起不能,見〈切換後已開啟之 session〉).
+- 不適用:要讓已開啟之 Claude Code session 一律不中斷地改用另一帳號(能否接續取決於環境變數 `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG`,非本套件所能控制,見〈切換後已開啟之 session〉).
 - 不適用:派發 AI 任務、多家遞補、查詢額度本身,請用 w-dispatch-ai(本套件之額度查詢即經其 `getQuotaClaude`).
 - 不適用:API 金鑰計費之帳號(本套件只處理訂閱登入之 OAuth 憑證);也不刷新權杖、不送推論請求,過期之 access token 由 Claude Code 自行刷新.
-- 不適用(事件通知):跨機器之訊息傳遞(中樞只綁本機迴路位址)、需要保證「第一次訂閱之前」之事件不遺失(見〈事件通知(本機)〉之限制)、讓 `claude -p` 等非互動 session 等候事件(它們不等候).
+- 不適用(事件通知):跨機器之訊息傳遞(中樞只綁本機迴路位址)、讓 `claude -p` 等非互動 session 等候事件(它們不等候).
 
 ## API 一覽
 <!-- wpt:api:start files=WManageAi.mjs -->
@@ -31,8 +31,8 @@ A tool for managing multiple AI subscription accounts: login, switching, and aut
 | WManageAi.getClaudePaths | [opt], [opt.configDir], [opt.globalConfigPath], [opt.slotsRoot] | 取得Claude Code相關路徑與本套件之帳號槽位根目錄 |
 | WManageAi.resolveClaudeExe | [opt], [opt.claudeExe] | 解析claude執行檔: opt.claudeExe > VS Code外掛內建之最新版claude.exe > PATH上之claude |
 | WManageAi.loginClaude | [opt], [opt.email], [opt.claudeExe], [opt.slotsRoot] | 以Anthropic官方登入流程(claude auth login)登入一個Claude帳號並存成槽位, 不動目前使用中之帳號 |
-| WManageAi.captureClaude | [opt] | 把目前使用中(Claude Code正在用)之帳號存成槽位 |
-| WManageAi.listClaude | [opt], [opt.withQuota], [opt.funGetQuota] | 列出全部槽位與目前使用中之帳號(不含任何權杖) |
+| WManageAi.captureClaude | [opt], [opt.switchLog] | 把目前使用中(Claude Code正在用)之帳號存成槽位(重寫該槽位, 清除其「可能過期」標記); 之前先偵測外部切換 |
+| WManageAi.listClaude | [opt], [opt.withQuota], [opt.funGetQuota], [opt.switchLog] | 列出全部槽位與目前使用中之帳號(不含任何權杖) |
 | WManageAi.getActiveClaude | [opt] | 取得Claude Code使用中帳號之email(不含任何權杖) |
 | WManageAi.switchClaude | email, [opt], [opt.expectFrom], [opt.switchLog], [opt.trigger], [opt.claudeExe] | 切換Claude Code使用中之帳號為指定email之槽位(不刷新任何權杖, 過期之access token由Claude Code自行以refresh token刷新) |
 | WManageAi.rotateClaude | [opt], [opt.emails], [opt.threshold], [opt.includeScoped], [opt.funGetQuota], [opt.switchLog], [opt.claudeExe] | 檢查使用中帳號之額度, 達門檻即切換至清單中下一個可用之帳號; 執行一次即返回, 供排程呼叫; 要常駐定時檢查用startRotateClaude |
@@ -89,25 +89,31 @@ node claudeAutostart.mjs --remove             //只印刪除指令, 不自行刪
 
 離開碼:`0` 正常(未達門檻、已切換、已有監看者、監看正常結束);`1` 執行失敗、查不到額度、停止請求逾時;`2` 參數錯誤(不認得之參數,如 `--help`,亦屬此類);`3` 清單內已無可用帳號;`4` 本機帳號不足 2 個.
 
-開機常駐監看:`claudeAutostart.mjs --xml` 產出之工作排程(型態 B 常駐,`PT0S` 不限時,`IgnoreNew`,開機觸發加每 10 分鐘心跳,`S4U` 於 session 0 執行故無視窗,UTF-16LE 含 BOM),依其印出之 `schtasks /create` 指令於**系統管理員終端機**註冊(S4U 註冊須管理員);已有監看者時心跳新起者立即離開,不會疊加.切換為整機生效,故整機一個監看者即足;新開之 session 與不續接之 `claude -p` 改用新帳號,以原帳號開始而仍開啟之 session 則不能接續(見下節).
+開機常駐監看:`claudeAutostart.mjs --xml` 產出之工作排程(型態 B 常駐,`PT0S` 不限時,`IgnoreNew`,開機觸發加每 10 分鐘心跳,`S4U` 於 session 0 執行故無視窗,UTF-16LE 含 BOM),依其印出之 `schtasks /create` 指令於**系統管理員終端機**註冊(S4U 註冊須管理員);已有監看者時心跳新起者立即離開,不會疊加.切換為整機生效,故整機一個監看者即足;新開之 session 與不續接之 `claude -p` 改用新帳號,已開啟之 session 能否接續見下節.
 
 ### 切換後已開啟之 session
-自 Claude Code 2.1.346 起,session 綁定其開始時之帳號,整台換帳號(手動或自動輪換)後:
+整台換帳號(手動或自動輪換)後,已開啟之 session 能否接續取決於環境變數 `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG`(2026-12-18 實測):
 
-- 以原帳號開始而仍開啟之互動 session 每次送出皆被拒(畫面顯示「Nothing was sent: this session can't continue on your current sign-in…」);重新登入目前帳號亦同,只有登回該 session 開始時之帳號才放行.
-- 要續用其對話,在該 session 執行 `/fork`(另開一份副本續用),或開新 session.
-- 自 2.1.347 起 VS Code 與背景 session 於「對話要在與開始時不同之帳號或組織上繼續」前會先詢問(本套件未實測).
-- `claude -p` 以 `--resume`/`--continue` 續接他帳號開始之 session 會停(自 2.1.341 起),加 `--allow-account-switch`(或環境變數 `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`)可續.
+- **生效者**(值為 `1`,須在該 session 之行程啟動時即有):已開啟之 session 於新帳號接續(接續即把對話紀錄送至新帳號).
+- **未生效者**:命令列互動 session 停在帳號選單(Exit／Change login／Copy／Continue and don't ask again),須有人選擇;`claude -p` 以 `--resume`/`--continue` 續接他帳號開始之 session 須加 `--allow-account-switch`.
 - 新開之 session 與不續接之 `claude -p` 不受影響.
 
-`claudeSwitch.mjs` 與 `claudeRotate.mjs` 於實際切換後會另印一行提示.
+`claudeSwitch.mjs` 與 `claudeRotate.mjs` 於實際切換後另印一行提示,並附**本行程所見**之該變數值(`1`、`(未設)` 等;其他 session 之行程所見可能不同).
+
+### 外部切換偵測(槽位可能過期)
+以 VS Code 外掛或 `/login` 切換帳號不經本套件,切離之帳號最新之權杖未寫回其槽位;Claude Code 使用中會輪替 refresh token,之後以槽位換回該帳號即可能裝入已失效之權杖.
+
+- 本套件每次切換後記下使用中帳號(`<槽位根>/_active.json`,只含 email、帳號識別與時間);`claudeList`、`claudeSwitch`、`claudeRotate`(每次檢查)與 `claudeCapture` 先比對使用中帳號與紀錄,不符即把**紀錄中之先前帳號槽位**標記「可能過期」,並更新紀錄.
+- `claudeList` 於該列標 `[可能過期]` 並印處置;`claudeSwitch`(`switchClaude`)拒絕切到該槽位(目前使用中者除外,**不設強制旗標**);`claudeRotate` 略過該候選,並於輸出與切換日誌註明.
+- 處置:請使用者重新登入該帳號(`node claudeLogin.mjs <email>`),或於該帳號使用中時執行 `node claudeCapture.mjs`;本套件切換時寫回該帳號亦清除標記.
+- 限制:兩次本套件操作之間切走又切回(A→B→A)偵測不到;本套件首次看到之前就發生之切換偵測不到.
 
 ### 切換日誌
 凡經 `switchClaude` 之切換(`claudeSwitch.mjs`、`claudeRotate.mjs` 之單次與監看、程式庫呼叫)皆追加步驟日誌,供事後查「換了沒、哪一步失敗」:
 
 - 位置:預設 `<槽位根>/_switch.log`(即 `~/.w-manage-ai/claude/_switch.log`,與 `_watch.log` 同夾);逾 1 MB 改名為 `_switch.log.1`(只留一份舊檔).
 - 程式庫以 `opt.switchLog` 改路徑,給 `false` 關閉(命令列無此旗標,一律用預設).
-- 內容:觸發來源(手動、輪換(單次)、輪換(監看)、程式庫呼叫)、from -> to、本機 Claude Code 版本、取鎖與各步驟之成敗、警告、失敗時之錯誤類別與代碼(取鎖失敗者另附鎖檔名與代碼)、結束結果(已切換、未切換及原因、失敗).
+- 內容:觸發來源(手動、輪換(單次)、輪換(監看)、程式庫呼叫)、from -> to、本機 Claude Code 版本、取鎖與各步驟之成敗、警告、失敗時之錯誤類別與代碼(取鎖失敗者另附鎖檔名與代碼)、結束結果(已切換、未切換及原因、失敗);`claudeList`、`claudeRotate`、`claudeCapture` 偵測到外部切換時另記一行「外部切換偵測: …」.
 - 不含任何權杖或憑證內容;帳號以 email 記.
 - 版本:`claude` 執行檔位於 VS Code 外掛資料夾者取自資料夾名(不起行程;該執行檔不存在者記「未知」),否則執行 `claude --version`(在取 Claude Code 之資料夾鎖之前,切換最多因此多等 5 秒;輪換時於其單一實例鎖內取得),取不到記「未知」.
 - 寫不進時照常切換,回傳之 `warnings` 多一筆 `switch log not written (code …)`.
@@ -121,14 +127,14 @@ node claudeAutostart.mjs --remove             //只印刪除指令, 不自行刪
 2026-01-01 10:00:00 [pid 1234] 步驟3 備份並替換全域設定之oauthAccount: 成功
 2026-01-01 10:00:00 [pid 1234] 步驟4 回讀核對: 成功
 2026-01-01 10:00:00 [pid 1234] 切換結束: 已切換 a@x.com -> b@x.com
-2026-01-01 10:00:00 [pid 1234] 提示: 以原帳號開始而仍開啟之Claude Code session不能接續(…)
+2026-01-01 10:00:00 [pid 1234] 提示: 環境變數CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1生效者, 已開啟之Claude Code session於新帳號接續; 未生效者, …. 本行程所見 CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1
 ```
 
 ### 程式
 ```js
 import wma from 'w-manage-ai'
 
-//列出槽位與使用中帳號(switchable: 本機至少2個帳號, 且該帳號登入有效, 才可切換)
+//列出槽位與使用中帳號(switchable: 本機至少2個帳號, 且該帳號登入有效、未標記可能過期, 才可切換; 標記者另帶stale: true)
 let ls = await wma.listClaude()
 console.log(ls.map((s) => `${s.email}${s.active ? ' *' : ''}${s.switchable ? ' (可切換)' : ''}`))
 
@@ -172,6 +178,10 @@ let s = await wma.stopWatchClaude() // => { ok, state: 'none'|'stopped'|'gone'|'
 
 - **中樞**:`eventHub.mjs`,只綁 `127.0.0.1`,以首次啟動時隨機產生之 token 驗證連線,資料持久化於 LevelDB;內含計時服務(排程事件)。單例由埠綁定決定(埠已被占用即啟動失敗).預設埠 **8717**,以 `--port` 改(發布端與接收端須一致);事件根目錄預設 `~/.w-manage-ai/event/`,以 `--event-root` 改(測試與多套環境用;須為非空路徑,空字串會被拒絕,不致落到目前之工作目錄).
 - **不自動啟動中樞**:發布端與接收端連不上中樞時失敗並提示 `node eventHub.mjs --ensure`,不代為啟動.
+- **對象名**:慣例為 `<專案名>`(專案常駐之接收端)與 `<專案名>_<任務>`(同一專案同時各等各事之 session;以 `_` 分隔,因專案名常含 `-`),整名至多 64 字元,字元規則同下.
+- **對象名綁定專案**:首次以某名訂閱即記下該接收端之專案根為擁有者(`<事件根>/owners/<對象>.json`);同一專案之新 session 照常接手,**不同專案以同名訂閱即拒絕(離開碼 5,訊息列出目前擁有者)**,事件不受影響.專案根為接收端之 cwd 往上最近之含 `.git` 之資料夾(無則 cwd);`--hook` 模式優先以 `CLAUDE_PROJECT_DIR` 為起點(hook 之 cwd 未必是專案根);`--owner <資料夾>` 明給者照用(呼叫端明示其專案根;本綁定防的是不同專案誤用同名,不是存取控制,同機行程本可讀寫事件根).比較前正規化(解析實體路徑、去尾端分隔字元,Windows 不分大小寫).綁定前既有之收件匣:第一個訂閱者成為擁有者.任務結束以 `eventAck --close-target <名>` 釋放:收件匣內未確認者移入 `_done/`(不再通知,保留 7 天),擁有者紀錄改為釋放時刻(其後任何專案皆可訂閱此名;釋放前發布而尚未送達之事件不交給新擁有者;釋放當下之後才發布者留給下一個訂閱者;已排程之事件不取消,到期仍投遞).
+- **交接(`--handover`)**:`eventWait`、`eventStream`、hook 對已有接收端之對象加 `--handover`,即寫入交接請求;持有者於其心跳(至多 5 秒)看到後自行結束(不殺行程),新接收端接手,10 秒內未交接者回傳忙碌(離開碼 4).持有者為 `eventStream` 者,結束前尚未印出之事件不確認為已通知、由新接收端取得.無持有者時照常訂閱;舊版接收端不理會請求(新者 10 秒後回忙碌).
+- **中樞代收**:寄給具名對象之事件,中樞於轉發之同時寫入該對象之收件匣,故對象從未有接收端連過時,首次訂閱即收到;`_all` 不代收(對象集合無法事先得知).代收之事件屬其後成為擁有者之專案(他專案仍被拒).寫收件匣失敗最多重送 5 次,之後記 `hold-failed` 於 `hub.log` 並放行(不使中樞停滯).`eventHub.mjs --ensure` 回報「已執行」前會等中樞就緒(代收之訂閱已完成,至多 5 秒).
 - **事件**:`{ id, target, type, source, time, content, meta }`.`target` 為對象名(英數、底線、連字號,1 至 64 字元)或 `_all`(廣播,各對象各收一份);`type` 1 至 64 字元、不含空白;`content` 為字串,**上限 16 KiB(UTF-8 位元組,逾者拒絕)**;`meta` 為選用之一般物件(序列化後至多 4096 位元組);`id` 預設為 UUID,可自給(英數、底線、連字號,1 至 128 字元,**須以英數起首**——以底線起首者會與收件匣內之記帳檔如 `_notified.json` 相撞;同 `id` 重送只通知一次);`time` 為發布之實際時間(排程者為到期發布時).
 - **送達語意**:QoS 1,至少一次,接收端依 `id` 去重(已在收件匣或 `_done/` 者不再通知).發布端等到中樞確認(PUBACK)才算成功,逾時(預設 5 秒)即失敗且**不重試、不視為已送出**(要重試請自給 `id` 後重送).接收端先把事件寫入收件匣檔(暫存名再改名)成功後才向中樞確認,寫入失敗即不確認、由中樞重送.
 
@@ -184,27 +194,29 @@ node eventSend.mjs --target main --type remind --after-min 30 "查看部署"    
 node eventWait.mjs --target main              //單次等候: 有待通知之事件即逐則印一行 JSON 並結束
 node eventStream.mjs --target main            //供 Monitor 使用之串流: 先印待通知者, 其後每有新事件即印一行, 滿 29 分鐘結束
 node eventAck.mjs --target main <id>...       //確認已處理(移入 _done/)
+node eventWait.mjs --target main --handover   //對象已有接收端時, 請其結束並接手
+node eventAck.mjs --close-target main_build   //任務結束, 釋放對象名(擁有者專案才可)
 node eventHookConfig.mjs --target main        //印出 Stop hook 設定片段(不寫任何設定檔)
 ```
 
 - `eventSend.mjs`:`--target`、`--type` 必給;`--source` 選用;`--at <ISO 時間>` 與 `--after-min N` 擇一(不給即立即發布);`--timeout-sec N` 等中樞確認之上限(預設 5);內容為其餘位置引數(以空白相接,內容以 `--` 開頭者放在單獨之 `--` 之後).排程事件交中樞存於 `timers.json`,到期時發布;中樞重啟後重新載入,已到期者立即發布;`at` 已過者視同立即發布.
-- `eventWait.mjs`:`--timeout-min N`(預設 30;`--hook` 時預設 55;分鐘數至多 525600,等候時間以計時器上限 2147483647 毫秒即約 35791 分鐘封頂)、`--remind-min N`(預設 30)、`--hook`、`--attended`.**只通知兩種事件**:從未通知過者,以及通知後逾 `--remind-min` 分鐘仍未確認者(輸出標 `"reminder":true`);通知時間記於 `_notified.json`.輸出每則一行 JSON:`{"id":…,"target":…,"type":…,"source":…,"time":…,"content":…,"meta":…,"reminder":false}`.
+- `eventWait.mjs`:`--timeout-min N`(預設 30;`--hook` 時預設 55;分鐘數至多 525600,等候時間以計時器上限 2147483647 毫秒即約 35791 分鐘封頂)、`--remind-min N`(預設 30)、`--hook`、`--attended`、`--handover`、`--owner <資料夾>`(`eventStream.mjs` 之 `--handover`、`--owner` 同).**只通知兩種事件**:從未通知過者,以及通知後逾 `--remind-min` 分鐘仍未確認者(輸出標 `"reminder":true`);通知時間記於 `_notified.json`.輸出每則一行 JSON:`{"id":…,"target":…,"type":…,"source":…,"time":…,"content":…,"meta":…,"reminder":false}`.
 - `eventStream.mjs`:`--max-minutes N`(預設 29,Monitor 單次上限為 30 分鐘,到期重掛)、`--remind-min N`;通知準則同上,先印待通知者,其後每有新事件(及每分鐘核對之逾期提醒)即印一行.**未於真實 `Monitor` 實測**,只驗行為(`test/unit-eventCli.test.mjs`).
 - 同一對象同時只容一個接收端(`eventWait`、`eventStream`、`--hook` 共用對象鎖;殘留鎖——行程已不在或心跳逾 30 秒——不阻擋新來者).
 
 離開碼:
 
-| 命令 | 0 | 1 | 2 | 3 | 4 |
-| --- | --- | --- | --- | --- | --- |
-| `eventHub` | 已執行(`--ensure`:已在執行或已啟動;前景:正常結束) | 失敗(埠被占用、`--ensure` 逾時未可連) | 參數錯誤 | — | — |
-| `eventSend` | 已發布或已交中樞排程 | 中樞不可連、逾時未確認 | 參數錯誤(含內容逾 16 KiB) | — | — |
-| `eventWait` | 有事件並已印出 | 其他失敗(含中樞不可連) | 參數錯誤 | 等候逾時,無待通知事件 | 對象已有接收端 |
-| `eventStream` | 正常結束(滿時或被中止) | 失敗(含中樞不可連) | 參數錯誤 | — | 對象已有接收端 |
-| `eventAck` | 全部已確認(含先前已確認者) | 有查無之 id | 參數錯誤 | — | — |
-| `eventHookConfig` | 已印出 | — | 參數錯誤 | — | — |
-| `eventWait --hook` | 不叫醒(非互動 session、已有等候者、逾時、中樞不可連之提示未到期) | — | **叫醒 Claude**(stderr 為摘要) | — | — |
+| 命令 | 0 | 1 | 2 | 3 | 4 | 5 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `eventHub` | 已執行(`--ensure`:已在執行或已啟動;前景:正常結束) | 失敗(埠被占用、`--ensure` 逾時未可連) | 參數錯誤 | — | — | — |
+| `eventSend` | 已發布或已交中樞排程 | 中樞不可連、逾時未確認 | 參數錯誤(含內容逾 16 KiB) | — | — | — |
+| `eventWait` | 有事件並已印出 | 其他失敗(含中樞不可連、擁有者紀錄毀損) | 參數錯誤 | 等候逾時,無待通知事件 | 對象已有接收端;或本接收端已交接給 `--handover` 者 | 對象由他專案使用 |
+| `eventStream` | 正常結束(滿時或被中止) | 失敗(同上) | 參數錯誤 | — | 同上 | 對象由他專案使用 |
+| `eventAck` | 全部已確認(含先前已確認者);`--close-target` 已釋放 | 有查無之 id | 參數錯誤 | — | `--close-target` 時接收端未能交接 | `--close-target` 時非擁有者專案 |
+| `eventHookConfig` | 已印出 | — | 參數錯誤 | — | — | — |
+| `eventWait --hook` | 不叫醒(非互動 session、已有等候者、已交接、逾時、中樞不可連之提示未到期) | 擁有者紀錄毀損等失敗 | **叫醒 Claude**(stderr 為摘要) | — | — | 對象由他專案使用(stderr 列擁有者) |
 
-`0`、`1`、`2` 之意義同 `claude*` 命令;`3`、`4` 為事件命令專用(與 `claudeRotate.mjs` 之「3 無可用帳號、4 帳號不足」數字相同、意義不同).
+`0`、`1`、`2` 之意義同 `claude*` 命令;`3`、`4`、`5` 為事件命令專用(`3`、`4` 與 `claudeRotate.mjs` 之「3 無可用帳號、4 帳號不足」數字相同、意義不同).
 
 ### 資料夾
 ```alias
@@ -217,7 +229,9 @@ node eventHookConfig.mjs --target main        //印出 Stop hook 設定片段(�
     inbox/<對象>/_done/      已確認之事件(保留 7 天, 接收端啟動時清除逾期者)
     inbox/<對象>/_notified.json   各事件上次通知時間
     inbox/<對象>/_hubdown.json    hook 因中樞不可連而叫醒之紀錄
+    owners/<對象>.json       對象之擁有者專案根(或釋放時刻)
     locks/<對象>.lock        對象鎖
+    locks/<對象>.handover    交接請求(接手後移除)
 ```
 
 ### Stop hook 叫醒閒置之 Claude Code
@@ -249,8 +263,8 @@ let hub = await wmaEvent.startEventHub({ port: 8717 })
 let r = await wmaEvent.eventSend({ target: 'main', type: 'task', source: 'ci', content: '建置失敗', meta: { job: 12 } })
 await wmaEvent.eventSend({ target: 'main', type: 'remind', afterMin: 30, content: '查看部署' })
 
-//單次等候: state 為 'events'、'timeout'、'busy'、'hub-down'、'aborted'
-let w = await wmaEvent.waitEvent({ target: 'main', timeoutMin: 10, remindMin: 30 })
+//單次等候: state 為 'events'、'timeout'、'busy'、'hub-down'、'aborted'、'owner'(他專案使用中)、'handover'(已交接給他端)
+let w = await wmaEvent.waitEvent({ target: 'main', timeoutMin: 10, remindMin: 30 }) //另收 handover、owner、cwd
 for (let { ev, reminder } of w.events ?? []) {
     console.log(ev.id, ev.type, ev.content, reminder)
 }
@@ -261,20 +275,28 @@ let { settings, command } = wmaEvent.getEventHookConfig({ target: 'main' })
 await hub.stop()
 ```
 
-匯出:`getEventPaths`、`startEventHub`、`ensureEventHub`、`eventSend`、`waitEvent`、`streamEvent`、`ackEvent`、`runHook`、`getEventHookConfig`;各函數之參數見其 JSDoc.測試時以 `opt.eventRoot` 與 `opt.port` 隔離(自動選空閒埠、暫存夾),不碰真實之 `~/.w-manage-ai/event/`.
+匯出:`getEventPaths`、`startEventHub`、`ensureEventHub`、`eventSend`、`waitEvent`、`streamEvent`、`ackEvent`、`closeTarget`、`runHook`、`getEventHookConfig`;各函數之參數見其 JSDoc.測試時以 `opt.eventRoot` 與 `opt.port` 隔離(自動選空閒埠、暫存夾),不碰真實之 `~/.w-manage-ai/event/`.
 
 ### 限制與注意
-- **首次訂閱之前發布之事件不保留**:接收端以固定之 clientId(`event-<對象>`)建立持久 session 後,中樞才為它保留離線期間之事件.對象從未連過中樞時,先發布之事件會遺失;要保證不漏,先讓接收端連一次(例如 `node eventWait.mjs --target main --timeout-min 0.05`,或先開著 hook 之 session 並讓它跑完一個回合),再開始發布.
+- **中樞代收之前提**:首次訂閱前之事件由中樞寫入收件匣,須中樞本身為本版(正在執行之舊版中樞要結束後重新 `--ensure`);`_all` 廣播不代收,只送達當時已建立持久 session 之接收端.
 - 中樞只綁本機迴路位址,但任何能讀 `token` 檔之本機行程皆可發布與接收;事件內容會進入接收端(含 Claude)之上下文,**只在信任之本機程式間使用**,不要轉送來源不可信之文字.
 - 排程事件之 `time` 為到期時實際發布之時間,不是排程時間;中樞休眠或停機期間到期者,於中樞恢復時立即發布.
 - 一個對象同時只容一個接收端;要同時有 hook 與 `eventStream` 時用不同對象名,或改由其中一個負責.
-- 對象名與 `id` 區分大小寫(主題與 clientId 亦然),但收件匣、對象鎖與收件匣內之檔以其為資料夾與檔名:於不分大小寫之檔案系統(如 Windows 之 NTFS,本套件於 Windows 實測 `Main` 與 `main` 為同一資料夾),僅大小寫不同者共用同一資料夾與鎖,請固定使用同一寫法(建議全小寫).
+- 對象名與 `id` 區分大小寫(主題與 clientId 亦然),但收件匣、對象鎖與收件匣內之檔以其為資料夾與檔名:於不分大小寫之檔案系統(如 Windows 之 NTFS,本套件於 Windows 實測 `Main` 與 `main` 為同一資料夾),僅大小寫不同者共用同一資料夾與鎖(只交付事件之 `target` 與訂閱名完全相同者及 `_all`),請固定使用同一寫法(建議全小寫).
+- 中樞代收寫入收件匣失敗而重送者,若晚於接收端啟動時之首次核對,由週期核對(60 秒)通知.
+- 命名規則(`<專案名>`、`<專案名>_<任務>`)為慣例,程式不驗前綴.
 - 中樞已在執行時若 `token` 檔被刪除或損毀,再執行 `eventHub.mjs --ensure` 所起之新行程會先寫入新 token 才因埠被占用而結束,原中樞仍以舊 token 運作而與新 token 不符,連線會失敗:此時結束原中樞(`hub.pid` 記其行程編號)後重新 `--ensure`.
 - Claude session 被強制結束(如 `taskkill`)時,其已起之 hook 行程可能留下,持有該對象之接收端位置至其 `timeout` 結束,期間新 session 之 hook 因「已有等候者」而不叫醒;該行程之 pid 記於事件根目錄 `locks/<對象>.lock`,結束它即可(持有者已不存在之鎖立即可被接手).
 - 發布端對「連線被拒」快速失敗;對「連得上卻不回應」則等滿 `timeoutMs` 才失敗.中樞停止時,接收端與 hook 於數秒內回報(每次最多約 3 至 5 秒收尾).
 - 不含 `eventChannel`(MCP channel)與 `eventAutostart`(開機自動啟動中樞),中樞之常駐由使用者自行安排.
 
 ## Breaking changes
+
+晚於 1.0.12 起:
+- 事件接收端以對象名訂閱時綁定專案:不同專案同名即拒絕(離開碼 5);`EVENT_EXIT` 增 `owner: 5`.
+- 中樞代收寄給具名對象之事件(首次訂閱即收到);收件匣因而可能含從未有接收端之對象.
+- `switchClaude` 拒絕切到標記「可能過期」之槽位;`listClaude`、`captureClaude`、`rotateClaude`、`startRotateClaude` 會偵測外部切換、寫 `<槽位根>/_active.json`、於必要時取 Claude Code 之鎖並改槽位之 `meta.json`;`listClaude` 之列於標記時多 `stale: true` 且 `switchable` 為 `false`.
+- 切換後提示改寫(附本行程所見之 `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG`).
 
 1.0.4 起:
 - 切換門檻預設由 100 改為 99.5(要維持舊行為請明給 `threshold: 100`).

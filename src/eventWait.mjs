@@ -1,13 +1,15 @@
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
+import fs from 'fs'
 import { EventError, getEventPaths, chkTarget } from './eventCommon.mjs'
-import { dueEvents, markNotified, cleanDone, acquireTargetLock, ackInbox } from './eventInbox.mjs'
+import { dueEvents, markNotified, cleanDone, acquireTargetLock, acquireTargetLockHandover, listInbox, ackInbox } from './eventInbox.mjs'
 import { openReceiver } from './eventReceiver.mjs'
 import { sleepMs } from './eventClient.mjs'
+import { resolveProject, readOwner, ownedByOther, claimOwner, releaseOwner, ownerMessage } from './eventOwner.mjs'
 
 
-//事件之等候(eventWait)、串流(eventStream)與確認(eventAck)之核心; 兩種接收方式共用同一接收端與判準:
-//只通知「從未通知過」與「通知後逾remindMin仍未確認」之事件
+//事件之等候(eventWait)、串流(eventStream)、確認(eventAck)與釋放(eventAck --close-target)之核心; 兩種接收方式共用同一接收端與判準:
+//只通知「從未通知過」與「通知後逾remindMin仍未確認」之事件. 對象名只屬一個專案(eventOwner), 他專案以同名訂閱回傳state為'owner'
 
 
 //readCommon, 讀取兩種接收方式共用之設定
@@ -21,7 +23,38 @@ function readCommon(opt) {
             staleMs: rd.int('lockStaleMs', 30000, { use: 'timer', min: 1 }, 'a positive integer of milliseconds'),
             heartbeatMs: rd.int('lockHeartbeatMs', 5000, { use: 'timer', min: 1 }, 'a positive integer of milliseconds'),
         },
+        handoverTimeoutMs: rd.int('handoverTimeoutMs', 10000, { use: 'timer', min: 1 }, 'a positive integer of milliseconds'),
     }
+}
+
+
+//takeLock, 取得接收端之對象鎖: 先核對擁有者(他專案者不動鎖), 取得鎖後登記為本專案(已有接收端且handover為true者請其交接); 回傳{ lock }、{ busy, holder }或{ ownerRoot }
+async function takeLock(paths, target, project, lockOpt, { handover, handoverTimeoutMs }) {
+    let claimed = () => ownedByOther(readOwner(paths, target), project)
+    let other = claimed()
+    if (other !== '') {
+        return { ownerRoot: other }
+    }
+    let lock = handover
+        ? await acquireTargetLockHandover(paths, target, lockOpt, { timeoutMs: handoverTimeoutMs, canAsk: () => claimed() === '' })
+        : acquireTargetLock(paths, target, lockOpt)
+    if (lock.busy) {
+        //預先核對之後才被他專案占用者回報owner, 不回busy
+        other = claimed()
+        return other !== '' ? { ownerRoot: other } : { busy: true, holder: lock.holder }
+    }
+    try {
+        other = claimOwner(paths, target, project)
+    }
+    catch (err) {
+        lock.release()
+        throw err
+    }
+    if (other !== '') {
+        lock.release()
+        return { ownerRoot: other }
+    }
+    return { lock }
 }
 
 
@@ -38,28 +71,47 @@ let toTimerMs = (min) => Math.min(toMs(min), MAX_TIMER_MS)
 /**
  * 單次等候: 對象之事件中, 有「從未通知過」或「通知後逾remindMin仍未確認」者即結束並回傳(逾時回傳逾時)
  *
- * 同一對象同時只容一個接收端(eventWait與eventStream共用對象鎖), 已有者回傳busy; 中樞不可連者(收件匣內無待通知事件時)回傳hub-down, 不自動啟動中樞;
+ * 同一對象同時只容一個接收端(eventWait與eventStream共用對象鎖), 已有者回傳busy; handover為true時請現有持有者結束並接手;
+ * 對象屬他專案者回傳owner; 中樞不可連者(收件匣內無待通知事件時)回傳hub-down, 不自動啟動中樞;
  * 回傳之事件已記為「已通知」(通知時間存於收件匣之_notified.json)
  *
- * @param {Object} cfg 輸入{ target, timeoutMin, remindMin, hook, signal }; timeoutMin逾2147483647毫秒(約35791分鐘, 計時器之上限)者以該上限計; remindMin為0表示已通知而未確認者每次皆再列出(僅供測試, 於hook模式會於每個回合結束連續叫醒); signal為AbortSignal(中止即結束並回傳aborted)
- * @param {Object} [opt={}] 輸入設定物件(port, eventRoot, connectTimeoutMs, timeReconnect, now, settleMs, recheckMs, lockStaleMs, lockHeartbeatMs)
- * @returns {Promise} 回傳Promise, resolve為{ state, events, hubDown, message, holder }: state為'events'(events為[{ ev, reminder }])、'timeout'、'busy'、'hub-down'或'aborted';
- *  hubDown為本次是否連不上中樞(state為events時, 事件為先前已在收件匣者); reject為EventError(參數無效等)
+ * @param {Object} cfg 輸入{ target, timeoutMin, remindMin, hook, signal, handover, owner, cwd, env }; timeoutMin逾2147483647毫秒(約35791分鐘, 計時器之上限)者以該上限計; remindMin為0表示已通知而未確認者每次皆再列出(僅供測試, 於hook模式會於每個回合結束連續叫醒); signal為AbortSignal(中止即結束並回傳aborted);
+ *  owner為專案根(未給者自cwd(hook為env.CLAUDE_PROJECT_DIR優先)往上找含.git之夾)
+ * @param {Object} [opt={}] 輸入設定物件(port, eventRoot, connectTimeoutMs, timeReconnect, now, settleMs, recheckMs, lockStaleMs, lockHeartbeatMs, handoverTimeoutMs)
+ * @returns {Promise} 回傳Promise, resolve為{ state, events, hubDown, message, holder }: state為'events'(events為[{ ev, reminder }])、'timeout'、'busy'、'owner'(另有ownerRoot)、'handover'(已交接給他接收端)、'hub-down'或'aborted';
+ *  hubDown為本次是否連不上中樞(state為events時, 事件為先前已在收件匣者); reject為EventError(參數無效、擁有者紀錄無法讀取等)
  */
 async function waitEvent(cfg, opt = {}) {
-    let { target, timeoutMin, remindMin, hook = false, signal } = cfg
+    let { target, timeoutMin, remindMin, hook = false, signal, handover = false, owner = '', cwd, env } = cfg
     chkTarget(target)
     let c = readCommon(opt)
     let paths = getEventPaths(opt)
     let timeoutMs = toTimerMs(timeoutMin)
     let remindMs = toMs(remindMin)
+    let project = resolveProject({ owner, cwd, env, hook })
 
-    let lock = acquireTargetLock(paths, target, { role: hook ? 'hook' : 'wait', ...c.lockOpt })
-    if (lock.busy) {
-        return { state: 'busy', events: [], hubDown: false, message: '', holder: lock.holder }
+    //交接請求可能於finish建立前即到達, 先記下
+    let handed = false
+    let onHanded = () => {}
+    let lockOpt = {
+        role: hook ? 'hook' : 'wait',
+        ...c.lockOpt,
+        onHandover: () => {
+            handed = true
+            onHanded()
+        },
     }
+    let got = await takeLock(paths, target, project, lockOpt, { handover: handover === true, handoverTimeoutMs: c.handoverTimeoutMs })
+    if (got.ownerRoot !== undefined) {
+        return { state: 'owner', events: [], hubDown: false, message: ownerMessage(target, got.ownerRoot), holder: null, ownerRoot: got.ownerRoot }
+    }
+    if (got.busy) {
+        return { state: 'busy', events: [], hubDown: false, message: '', holder: got.holder }
+    }
+    let lock = got.lock
     let rcv = null
     let tSettle = null
+    let tLate = null
     let tTimeout = null
     let tRecheck = null
     try {
@@ -68,6 +120,10 @@ async function waitEvent(cfg, opt = {}) {
         let pm = new Promise((resolve) => {
             finish = resolve
         })
+        onHanded = () => finish({ state: 'handover', events: [], hubDown: false, message: '', holder: null })
+        if (handed) {
+            onHanded()
+        }
         let check = () => {
             if (tSettle !== null || dueEvents(paths, target, { remindMs, now: c.now() }).length === 0) {
                 return
@@ -98,6 +154,7 @@ async function waitEvent(cfg, opt = {}) {
         }
 
         check()
+        tLate = setTimeout(check, c.settleMs) //訂閱完成前一刻發布者由中樞代收寫入, 可能晚於上面之核對
         tTimeout = setTimeout(() => finish({ state: 'timeout', events: [], hubDown: false, message: '', holder: null }), timeoutMs)
         tRecheck = setInterval(check, c.recheckMs)
         if (signal) {
@@ -115,6 +172,7 @@ async function waitEvent(cfg, opt = {}) {
     }
     finally {
         clearTimeout(tSettle)
+        clearTimeout(tLate)
         clearTimeout(tTimeout)
         clearInterval(tRecheck)
         if (rcv !== null) {
@@ -128,23 +186,38 @@ async function waitEvent(cfg, opt = {}) {
 /**
  * 持續串流: 先列出待通知之事件, 其後每有新事件即時列出(逐則呼叫onEvents), 並每recheckMs核對一次逾期未確認者之提醒; 滿maxMinutes結束
  *
- * 對象鎖與接收端同waitEvent
+ * 對象鎖、擁有者與交接同waitEvent; 交接時不再印出, 尚未印出之事件留在收件匣且未記為已通知, 由接手之接收端收到
  *
- * @param {Object} cfg 輸入{ target, maxMinutes, remindMin, onEvents, signal }; onEvents([{ ev, reminder }])為輸出函數(拋錯即結束串流並將該錯誤拋出, 已釋放接收端與對象鎖); maxMinutes之上限同waitEvent之timeoutMin; signal為AbortSignal(中止即結束)
+ * @param {Object} cfg 輸入{ target, maxMinutes, remindMin, onEvents, signal, handover, owner, cwd }; onEvents([{ ev, reminder }])為輸出函數(拋錯即結束串流並將該錯誤拋出, 已釋放接收端與對象鎖); maxMinutes之上限同waitEvent之timeoutMin; signal為AbortSignal(中止即結束)
  * @param {Object} [opt={}] 輸入設定物件(同waitEvent)
- * @returns {Promise} 回傳Promise, resolve為{ state, message, holder }: state為'ended'(滿時或被中止)、'busy'或'hub-down'
+ * @returns {Promise} 回傳Promise, resolve為{ state, message, holder }: state為'ended'(滿時或被中止)、'busy'、'owner'(另有ownerRoot)、'handover'或'hub-down'
  */
 async function streamEvent(cfg, opt = {}) {
-    let { target, maxMinutes, remindMin, onEvents, signal } = cfg
+    let { target, maxMinutes, remindMin, onEvents, signal, handover = false, owner = '', cwd } = cfg
     chkTarget(target)
     let c = readCommon(opt)
     let paths = getEventPaths(opt)
     let remindMs = toMs(remindMin)
+    let project = resolveProject({ owner, cwd })
 
-    let lock = acquireTargetLock(paths, target, { role: 'stream', ...c.lockOpt })
-    if (lock.busy) {
-        return { state: 'busy', message: '', holder: lock.holder }
+    let handed = false
+    let onHanded = () => {}
+    let lockOpt = {
+        role: 'stream',
+        ...c.lockOpt,
+        onHandover: () => {
+            handed = true
+            onHanded()
+        },
     }
+    let got = await takeLock(paths, target, project, lockOpt, { handover: handover === true, handoverTimeoutMs: c.handoverTimeoutMs })
+    if (got.ownerRoot !== undefined) {
+        return { state: 'owner', message: ownerMessage(target, got.ownerRoot), holder: null, ownerRoot: got.ownerRoot }
+    }
+    if (got.busy) {
+        return { state: 'busy', message: '', holder: got.holder }
+    }
+    let lock = got.lock
     let rcv = null
     let tFlush = null
     let tMax = null
@@ -158,7 +231,14 @@ async function streamEvent(cfg, opt = {}) {
             fail = reject
         })
         pm.catch(() => {}) //於await pm之前(連線與靜候期間)即可能被拒絕, 先掛上處理以免成為未處理之拒絕; await時仍會拋出
+        onHanded = () => finish('handover')
+        if (handed) {
+            onHanded()
+        }
         let flush = () => {
+            if (handed) {
+                return //交接中: 不再印出也不記為已通知, 留給接手者
+            }
             let d = dueEvents(paths, target, { remindMs, now: c.now() })
             if (d.length > 0) {
                 markNotified(paths, target, d.map((x) => x.ev.id), c.now())
@@ -199,8 +279,8 @@ async function streamEvent(cfg, opt = {}) {
             }
             signal.addEventListener('abort', () => finish(null), { once: true })
         }
-        await pm
-        return { state: 'ended', message: '', holder: null }
+        let how = await pm
+        return { state: how === 'handover' ? 'handover' : 'ended', message: '', holder: null }
     }
     finally {
         clearTimeout(tFlush)
@@ -231,4 +311,61 @@ function ackEvent(target, ids, opt = {}) {
 }
 
 
-export { waitEvent, streamEvent, ackEvent, toMs, toTimerMs, MAX_TIMER_MS } //toMs、toTimerMs、MAX_TIMER_MS僅供測試直接驗證換算(未經WManageAiEvent.mjs匯出)
+/**
+ * 任務結束時釋放對象名(eventAck --close-target): 同專案(或無擁有者、擁有者紀錄毀損)者, 先請存活之持有者結束, 再寫下釋放紀錄並把未確認事件移入_done/;
+ * 其後任何專案皆可訂閱同名對象, 釋放前發布之事件不再交給新擁有者(尚未到期之排程事件不取消, 到期時照常發布)
+ *
+ * @param {Object} cfg 輸入{ target, owner, cwd }
+ * @param {Object} [opt={}] 輸入設定物件(eventRoot, now, lockStaleMs, lockHeartbeatMs, handoverTimeoutMs)
+ * @returns {Promise} 回傳Promise, resolve為{ state, moved, message, holder }: state為'closed'(moved為移入_done/之事件id陣列)、'busy'(持有者未交接)或'owner'(屬他專案, 另有ownerRoot); reject為EventError或讀寫錯誤
+ */
+async function closeTarget(cfg, opt = {}) {
+    let { target, owner = '', cwd } = cfg
+    chkTarget(target)
+    let c = readCommon(opt)
+    let paths = getEventPaths(opt)
+    let project = resolveProject({ owner, cwd })
+
+    //毀損之擁有者紀錄允許由釋放覆寫
+    let other = () => {
+        try {
+            return ownedByOther(readOwner(paths, target), project)
+        }
+        catch (err) {
+            if (!(err instanceof EventError) || err.code !== 'EVENT_IO') {
+                throw err
+            }
+            return ''
+        }
+    }
+    let refused = (ownerRoot) => ({ state: 'owner', moved: [], message: ownerMessage(target, ownerRoot), holder: null, ownerRoot })
+    let cur = other()
+    if (cur !== '') {
+        return refused(cur)
+    }
+    let lock = await acquireTargetLockHandover(paths, target, { role: 'close', ...c.lockOpt }, { timeoutMs: c.handoverTimeoutMs, canAsk: () => other() === '' })
+    if (lock.busy) {
+        cur = other()
+        return cur !== '' ? refused(cur) : { state: 'busy', moved: [], message: '', holder: lock.holder }
+    }
+    try {
+        cur = other()
+        if (cur !== '') {
+            return refused(cur)
+        }
+        //先寫釋放紀錄(其後寫入之早先事件被拒), 再移走收件匣內者
+        let closedAt = c.now()
+        releaseOwner(paths, target, closedAt)
+        //時刻晚於釋放者(釋放期間發布)留在收件匣, 由下一個訂閱者收到
+        let ids = listInbox(paths, target).filter((e) => !(Date.parse(e.time) > closedAt)).map((e) => e.id)
+        let moved = ids.length > 0 ? ackInbox(paths, target, ids).acked : []
+        fs.rmSync(paths.hubDownFile(target), { force: true })
+        return { state: 'closed', moved, message: '', holder: null }
+    }
+    finally {
+        lock.release()
+    }
+}
+
+
+export { waitEvent, streamEvent, ackEvent, closeTarget, toMs, toTimerMs, MAX_TIMER_MS } //toMs、toTimerMs、MAX_TIMER_MS僅供測試直接驗證換算(未經WManageAiEvent.mjs匯出)

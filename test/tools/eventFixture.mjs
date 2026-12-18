@@ -57,7 +57,7 @@ function createEventFixture(name) {
                 delete env[k]
             }
         }
-        let child = spawn(process.execPath, [path.join(rootDir, script), ...args], { env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+        let child = spawn(process.execPath, [path.join(rootDir, script), ...args], { env, cwd: o.cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
         children.push(child)
         let stdout = ''
         let stderr = ''

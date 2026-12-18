@@ -1,3 +1,4 @@
+import './tools/testHome.mjs'
 import fs from 'fs'
 import os from 'os'
 import net from 'net'
@@ -128,6 +129,25 @@ describe('unit-eventHub', function() {
             let w = await waitEvent({ target: 'alpha', timeoutMin: 0.3, remindMin: 30 }, opt())
             assert.deepStrictEqual(w.events.map((x) => x.ev.id), ['good-1'])
             assert.deepStrictEqual(fs.readdirSync(paths.inboxDir('alpha')).filter((n) => n.endsWith('.json') && !n.startsWith('_')), ['good-1.json'])
+        })
+
+        it('代收: 對象相符而形狀不符之訊息與_all廣播皆不寫入收件匣亦不重送(中樞記錄無hold-retry、hold-failed)', async () => {
+            await hub.stop()
+            let logs = []
+            hub = await fx.startHub({ port, opt: { log: (l) => logs.push(l) } })
+            await register('alpha')
+            let wpc = new WPubsubClient({ url: `mqtt://${HOST}`, port, token: readEventToken(paths) })
+            try {
+                await wpc.publish('event/alpha', { target: 'alpha' }, 1) //對象相符而缺其他欄位
+                await wpc.publish('event/_all', { id: 'all-1', target: '_all', type: 't', source: '', time: new Date().toISOString(), content: 'x' }, 1)
+            }
+            finally {
+                await clearBounded(wpc)
+            }
+            await send({ target: 'alpha', content: 'good', id: 'good-2' })
+            await waitFor(() => logs.includes('hold: good-2 -> alpha'), 10000, '中樞已處理至good-2') //同一連線依序處理, 此件已代收即表示前兩件已處理
+            assert.deepStrictEqual(logs.filter((l) => /^hold-(retry|failed)/.test(l)), [])
+            assert.strictEqual(fs.existsSync(paths.inboxDir('_all')), false)
         })
 
         it('二段確認: 寫入收件匣失敗者不向中樞確認, 排除障礙後由中樞重送而收到(不遺失)', async () => {
@@ -277,7 +297,8 @@ describe('unit-eventHub', function() {
             await register('alpha')
             await send({ target: 'alpha', content: '停機中到期', id: 'tr-1', afterMin: 0.03 })
             await send({ target: 'alpha', content: '重啟後才到期', id: 'tr-2', afterMin: 0.5 })
-            await waitFor(() => Object.keys(JSON.parse(fs.readFileSync(paths.timersFile, 'utf8'))).length === 2, 10000, '兩筆排程已存檔')
+            //PUBACK不代表中樞內部用戶端已處理: 檔案可能尚未建立
+            await waitFor(() => fs.existsSync(paths.timersFile) && Object.keys(JSON.parse(fs.readFileSync(paths.timersFile, 'utf8'))).length === 2, 10000, '兩筆排程已存檔')
             await hub.stop()
             let saved = JSON.parse(fs.readFileSync(paths.timersFile, 'utf8'))
             assert.deepStrictEqual(Object.keys(saved).sort(), ['tr-1', 'tr-2'])

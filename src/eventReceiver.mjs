@@ -8,7 +8,8 @@ import { withTimeout, clearBounded, isConnRefused, isAuthRefused, hubDownError }
 
 /**
  * 開啟接收端(eventWait與eventStream共用): 以固定clientId(event-<對象名>)之持久session連線, 訂閱event/<對象名>與event/_all(QoS 1);
- * 每則事件先寫入收件匣(暫存名再改名)成功後才向中樞確認(寫入失敗者不確認, 由中樞於重連後重送); 已在收件匣或_done/者不再通知
+ * 每則事件先寫入收件匣(暫存名再改名)成功後才向中樞確認(寫入失敗者不確認, 由中樞於重連後重送); 已在_done/或早於--close-target釋放者不通知;
+ * 收件匣已有者(中樞代收先寫入, 或重送)仍呼叫onNew, 是否通知由呼叫端依「已通知」紀錄判定
  *
  * 不自動啟動中樞: 中樞不可連者reject(code為HUB_UNREACHABLE)
  *
@@ -18,7 +19,7 @@ import { withTimeout, clearBounded, isConnRefused, isAuthRefused, hubDownError }
  * @param {String} [opt.eventRoot] 輸入事件根目錄
  * @param {Number} [opt.connectTimeoutMs=5000] 輸入連線並完成訂閱之逾時毫秒數
  * @param {Number} [opt.timeReconnect=2000] 輸入斷線重連間隔毫秒數(含處理失敗後之重送等待)
- * @param {Function} [opt.onNew] 輸入新事件寫入收件匣後之通知函數(ev) => void
+ * @param {Function} [opt.onNew] 輸入事件在收件匣後之通知函數(ev) => void
  * @param {Function} [opt.log] 輸入記錄函數(line) => void
  * @returns {Promise} 回傳Promise, resolve為{ stop() }, reject為EventError
  */
@@ -52,7 +53,7 @@ async function openReceiver(target, opt = {}) {
             }
             //先寫入收件匣, 成功才返回(返回後才向中樞確認); 失敗則拋出, 不確認, 中樞於重連後重送
             let r = writeInbox(paths, target, message)
-            if (r === 'new') {
+            if (r === 'new' || r === 'dup') {
                 try {
                     onNew(message)
                 }

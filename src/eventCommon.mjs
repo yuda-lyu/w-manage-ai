@@ -31,9 +31,9 @@ let META_MAX_BYTES = 4096
 //DONE_KEEP_MS, 已確認事件(_done/)保留期間
 let DONE_KEEP_MS = 7 * 24 * 3600000
 
-//EVENT_EXIT, 事件類命令列之離開碼: 0=成功(有事件、已發布、已確認等)、1=其他失敗(含中樞不可連)、2=參數錯誤、3=eventWait等候逾時、4=eventWait/eventStream之對象已有接收端;
-//0、1、2之意義與claude類命令列相同; 3、4為本類命令列自有(各命令列之離開碼以其說明為準, 不與claude類之3、4混用)
-let EVENT_EXIT = { ok: 0, fail: 1, usage: 2, timeout: 3, busy: 4 }
+//EVENT_EXIT, 事件類命令列之離開碼: 0=成功(有事件、已發布、已確認等)、1=其他失敗(含中樞不可連)、2=參數錯誤、3=eventWait等候逾時、4=對象已有接收端(或本接收端已交接給他接收端)、5=對象屬他專案;
+//0、1、2之意義與claude類命令列相同; 3、4、5為本類命令列自有(各命令列之離開碼以其說明為準, 不與claude類之3、4混用)
+let EVENT_EXIT = { ok: 0, fail: 1, usage: 2, timeout: 3, busy: 4, owner: 5 }
 
 //HOOK_WAKE, eventWait --hook(Stop hook, asyncRewake)以此離開碼結束即叫醒Claude, 摘要為stderr之內容
 let HOOK_WAKE = 2
@@ -77,7 +77,7 @@ class EventError extends Error {
  *
  * @param {Object} [opt={}] 輸入設定物件
  * @param {String} [opt.eventRoot] 輸入事件根目錄
- * @returns {Object} 回傳{ root, dbDir, tokenFile, hubLog, hubPid, timersFile, inboxRoot, lockRoot, inboxDir(target), doneDir(target), notifiedFile(target), hubDownFile(target), lockFile(target) }
+ * @returns {Object} 回傳{ root, dbDir, tokenFile, hubLog, hubPid, timersFile, inboxRoot, lockRoot, ownerRoot, inboxDir(target), doneDir(target), notifiedFile(target), hubDownFile(target), lockFile(target), handoverFile(target), ownerFile(target) }
  */
 function getEventPaths(opt) {
     let rd = getOptReader('w-manage-ai getEventPaths', opt)
@@ -85,6 +85,7 @@ function getEventPaths(opt) {
     let root = path.resolve(optRoot || path.join(os.homedir(), '.w-manage-ai', 'event'))
     let inboxRoot = path.join(root, 'inbox')
     let lockRoot = path.join(root, 'locks')
+    let ownerRoot = path.join(root, 'owners')
     return {
         root,
         dbDir: path.join(root, 'db'),
@@ -94,11 +95,14 @@ function getEventPaths(opt) {
         timersFile: path.join(root, 'timers.json'),
         inboxRoot,
         lockRoot,
+        ownerRoot,
         inboxDir: (target) => path.join(inboxRoot, target),
         doneDir: (target) => path.join(inboxRoot, target, '_done'),
         notifiedFile: (target) => path.join(inboxRoot, target, '_notified.json'),
         hubDownFile: (target) => path.join(inboxRoot, target, '_hubdown.json'),
         lockFile: (target) => path.join(lockRoot, `${target}.lock`),
+        handoverFile: (target) => path.join(lockRoot, `${target}.handover`),
+        ownerFile: (target) => path.join(ownerRoot, `${target}.json`),
     }
 }
 

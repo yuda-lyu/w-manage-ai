@@ -1,13 +1,15 @@
 import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
-import { DONE_KEEP_MS, EventError, chkTarget, isEventId, isEventShape, writeFileAtomic, readJson } from './eventCommon.mjs'
+import { DONE_KEEP_MS, TARGET_ALL, EventError, chkTarget, isEventId, isEventShape, writeFileAtomic, readJson } from './eventCommon.mjs'
+import { closedBefore } from './eventOwner.mjs'
 
 
-//本機事件之收件匣: <事件根>/inbox/<對象>/<id>.json(寫入以暫存名再改名), _done/(已確認, 保留7天), _notified.json(各事件上次通知時間); 以及對象鎖
+//本機事件之收件匣: <事件根>/inbox/<對象>/<id>.json(寫入以暫存名再改名), _done/(已確認, 保留7天), _notified.json(各事件上次通知時間); 以及對象鎖與交接請求
+//同一收件匣有兩個寫入者: 中樞(代收)與該對象之接收端
 
 
-//writeInbox, 事件寫入收件匣(暫存名再改名); 回傳'new'(新寫入)、'dup'(收件匣已有同id, 不覆寫)、'done-already'(_done/已有同id, 不再通知); 寫入失敗拋出原錯誤(呼叫端不得確認)
+//writeInbox, 事件寫入收件匣(暫存名再改名); 回傳'new'(新寫入)、'dup'(收件匣已有同id, 不覆寫)、'done-already'(_done/已有同id, 不再通知)、'closed'(事件早於對象最後一次--close-target釋放, 不寫入); 寫入失敗拋出原錯誤(呼叫端不得確認)
 function writeInbox(paths, target, ev) {
     chkTarget(target)
     if (!isEventShape(ev)) {
@@ -15,14 +17,37 @@ function writeInbox(paths, target, ev) {
     }
     let dir = paths.inboxDir(target)
     let fp = path.join(dir, `${ev.id}.json`)
-    if (fs.existsSync(path.join(paths.doneDir(target), `${ev.id}.json`))) {
+    let done = path.join(paths.doneDir(target), `${ev.id}.json`)
+    if (fs.existsSync(done)) {
         return 'done-already'
+    }
+    if (Date.parse(ev.time) <= closedBefore(paths, target)) {
+        return 'closed'
     }
     if (fs.existsSync(fp)) {
         return 'dup'
     }
     fs.mkdirSync(dir, { recursive: true })
-    writeFileAtomic(fp, JSON.stringify(ev))
+    try {
+        writeFileAtomic(fp, JSON.stringify(ev))
+    }
+    catch (err) {
+        //另一寫入者同時寫入同一事件(Windows上改名取代開啟中之檔會失敗): 檔已在即視為重複
+        if (fs.existsSync(fp)) {
+            return 'dup'
+        }
+        throw err
+    }
+    //寫入期間另一寫入者可能已寫入同一事件且已被確認(確認即移入_done/): 改名後再核對一次, 已確認者不留在收件匣
+    if (fs.existsSync(done)) {
+        try {
+            fs.rmSync(fp, { force: true })
+        }
+        catch (err) {
+            //刪不掉時留待下次確認
+        }
+        return 'done-already'
+    }
     return 'new'
 }
 
@@ -70,8 +95,13 @@ function readNotified(paths, target) {
  */
 function dueEvents(paths, target, { remindMs, now }) {
     let notified = readNotified(paths, target)
+    let closed = closedBefore(paths, target)
     let list = []
     for (let ev of listInbox(paths, target)) {
+        //只交付本對象與廣播者(僅大小寫不同之對象名於Windows上共用收件匣夾); 釋放前發布者(寫入與釋放交錯而落檔)不交給新擁有者
+        if ((ev.target !== target && ev.target !== TARGET_ALL) || Date.parse(ev.time) <= closed) {
+            continue
+        }
         let t = notified[ev.id]
         if (typeof t !== 'number') {
             list.push({ ev, reminder: false })
@@ -208,10 +238,10 @@ function isAlive(pid) {
  *
  * @param {Object} paths 輸入getEventPaths之結果
  * @param {String} target 輸入對象名
- * @param {Object} [opt={}] 輸入{ role, staleMs=30000, heartbeatMs=5000 }
+ * @param {Object} [opt={}] 輸入{ role, staleMs=30000, heartbeatMs=5000, onHandover }; onHandover為他接收端要求交接時(心跳發現交接請求指向本持有者且請求行程存活)呼叫一次之函數
  * @returns {Object} 回傳{ busy: true, holder }或{ busy: false, release(), isCompromised() }
  */
-function acquireTargetLock(paths, target, { role = 'wait', staleMs = 30000, heartbeatMs = 5000 } = {}) {
+function acquireTargetLock(paths, target, { role = 'wait', staleMs = 30000, heartbeatMs = 5000, onHandover } = {}) {
     chkTarget(target)
     let fp = paths.lockFile(target)
     fs.mkdirSync(path.dirname(fp), { recursive: true })
@@ -290,6 +320,7 @@ function acquireTargetLock(paths, target, { role = 'wait', staleMs = 30000, hear
     }
 
     let compromised = false
+    let handed = false
     let timer = setInterval(() => {
         try {
             let o = readJson(fp)
@@ -300,6 +331,13 @@ function acquireTargetLock(paths, target, { role = 'wait', staleMs = 30000, hear
             }
             let now = new Date()
             fs.utimesSync(fp, now, now)
+            if (onHandover !== undefined && !handed) {
+                let q = readJson(paths.handoverFile(target))
+                if (q !== null && typeof q === 'object' && q.holder === owner && isAlive(q.by)) {
+                    handed = true
+                    onHandover()
+                }
+            }
         }
         catch (err) {
             compromised = true
@@ -333,4 +371,42 @@ function acquireTargetLock(paths, target, { role = 'wait', staleMs = 30000, hear
 }
 
 
-export { writeInbox, listInbox, readNotified, dueEvents, markNotified, ackInbox, cleanDone, isAlive, acquireTargetLock }
+/**
+ * 取得對象鎖, 有存活之持有者時寫交接請求(<鎖根>/<對象>.handover)請其自行結束, 持有者於心跳時看到即結束並釋放(不殺行程); 逾timeoutMs仍未取得者回傳busy(持有者可能為不支援交接之舊版)
+ *
+ * @param {Object} paths 輸入getEventPaths之結果
+ * @param {String} target 輸入對象名
+ * @param {Object} [opt={}] 輸入同acquireTargetLock
+ * @param {Object} [o={}] 輸入{ timeoutMs=10000, pollMs=200, canAsk }; canAsk回false時不再要求持有者交接(例如對象已屬他專案)
+ * @returns {Promise} 回傳Promise, resolve同acquireTargetLock
+ */
+async function acquireTargetLockHandover(paths, target, opt = {}, { timeoutMs = 10000, pollMs = 200, canAsk = () => true } = {}) {
+    let fp = paths.handoverFile(target)
+    let asked = ''
+    let deadline = Date.now() + timeoutMs
+    let lock = acquireTargetLock(paths, target, opt)
+    while (lock.busy && Date.now() < deadline && canAsk()) {
+        let holder = lock.holder && typeof lock.holder.owner === 'string' ? lock.holder.owner : ''
+        if (holder !== '' && holder !== asked) {
+            writeFileAtomic(fp, JSON.stringify({ holder, by: process.pid, at: Date.now() }))
+            asked = holder
+        }
+        await new Promise((resolve) => setTimeout(resolve, pollMs))
+        lock = acquireTargetLock(paths, target, opt)
+    }
+    if (asked !== '') {
+        let q = readJson(fp)
+        if (q !== null && q.holder === asked && q.by === process.pid) {
+            try {
+                fs.rmSync(fp, { force: true })
+            }
+            catch (err) {
+                //刪不掉之請求指向已結束之持有者識別, 不影響後續持有者
+            }
+        }
+    }
+    return lock
+}
+
+
+export { writeInbox, listInbox, readNotified, dueEvents, markNotified, ackInbox, cleanDone, isAlive, acquireTargetLock, acquireTargetLockHandover }

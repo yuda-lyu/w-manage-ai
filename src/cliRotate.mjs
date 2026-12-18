@@ -1,7 +1,7 @@
 import WManageAi from './WManageAi.mjs'
 import { isEmail } from './claudeStore.mjs'
 import { MIN_ACCOUNTS } from './claudeMulti.mjs'
-import { SESSION_HINT } from './claudeSwitchLog.mjs'
+import { getSessionHint } from './claudeSwitchLog.mjs'
 import { EXIT, fmtTime, makeEmit, parseFlags, toNum, toInt, singleHelp } from './cliCommon.mjs'
 
 
@@ -61,7 +61,7 @@ function parseRotateArgs(args) {
 function toText(r, threshold) {
     let used = r.usedPercent === null ? '未知' : `${r.usedPercent}%`
     let cs = r.candidates.map((c) => {
-        let s = { 'ok': '可用', 'blocked': '已達門檻', 'unknown': '額度未知', 'login-expired': '登入已過期' }[c.state]
+        let s = { 'ok': '可用', 'blocked': '已達門檻', 'unknown': '額度未知', 'login-expired': '登入已過期', 'stale': '槽位可能過期(略過)' }[c.state]
         return `${c.email}:${s}${c.usedPercent === undefined ? '' : ` ${c.usedPercent}%`}${c.until ? ` 至${c.until}` : ''}`
     }).join('; ')
     let t = {
@@ -106,7 +106,7 @@ function watcherLines(w) {
  * 執行claudeRotate.mjs(可注入, 供測試); 回傳離開碼
  *
  * @param {Array} args 輸入命令列參數
- * @param {Object} [env={}] 輸入執行環境: opt為轉傳各函數之設定(slotsRoot、configDir、globalConfigPath、funGetQuota), extra為另轉傳startRotateClaude之設定, out為輸出函數, now為取現在時間之函數, onStart為常駐啟動後以控制代碼呼叫之函數, handleSignals為是否接收SIGINT與SIGTERM並正常停止
+ * @param {Object} [env={}] 輸入執行環境: opt為轉傳各函數之設定(slotsRoot、configDir、globalConfigPath、funGetQuota), extra為另轉傳startRotateClaude之設定, out為輸出函數, now為取現在時間之函數, onStart為常駐啟動後以控制代碼呼叫之函數, handleSignals為是否接收SIGINT與SIGTERM並正常停止, env為切換後提示所讀之環境變數(預設process.env)
  * @returns {Promise} 回傳Promise, resolve為離開碼: 0=正常(未達門檻、已切換、不在清單、另一個輪換執行中、已有監看者、監看正常結束); 1=執行失敗、查不到額度、停止請求逾時; 2=參數錯誤; 3=清單內已無可用帳號; 4=本機帳號不足2個
  */
 async function runRotateCli(args, env = {}) {
@@ -122,11 +122,11 @@ async function runRotateCli(args, env = {}) {
         return EXIT.usage
     }
     let emit = makeEmit({ out, logPath: cfg.log, now: env.now })
-    //emitResult, 印一次輪換之結果; 實際切換後另印一行提示(已開啟之session不能接續)
+    //emitResult, 印一次輪換之結果; 實際切換後另印一行提示(已開啟之session能否接續取決於環境變數, 見getSessionHint)
     let emitResult = (r) => {
         emit(toText(r, cfg.threshold))
         if (r.action === 'switched') {
-            emit(SESSION_HINT)
+            emit(getSessionHint(env.env ?? process.env))
         }
     }
     //helpSingle, 帳號不足之說明; 數字取輪換判定所用之帳號數(r.accounts), 不另取槽位數(清單過短時槽位可能足夠)

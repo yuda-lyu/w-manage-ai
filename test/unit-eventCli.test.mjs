@@ -1,3 +1,4 @@
+import './tools/testHome.mjs'
 import fs from 'fs'
 import os from 'os'
 import net from 'net'
@@ -67,7 +68,7 @@ describe('unit-eventCli', function() {
 
     describe('測試隔離', () => {
         it('夾具之事件根在暫存假家目錄(不是真實家目錄), 埠不是預設埠與8899', () => {
-            assert.notStrictEqual(path.resolve(fx.eventRoot), path.resolve(path.join(os.homedir(), '.w-manage-ai', 'event')))
+            assert.notStrictEqual(path.resolve(fx.eventRoot), path.resolve(path.join(os.userInfo().homedir, '.w-manage-ai', 'event'))) //真實家目錄(os.homedir已被testHome改指假夾)
             assert.ok(path.resolve(fx.eventRoot).startsWith(path.resolve(rootDir, 'test', '_tmp')))
             assert.ok(port !== DEFAULT_PORT && port !== 8899)
             assert.strictEqual(EVENT_EXIT.timeout, 3)
@@ -611,6 +612,62 @@ describe('unit-eventCli', function() {
             assert.match(r.stdout, /中樞啟動失敗: 埠\d+已被占用/)
             assert.match(fs.readFileSync(paths.hubLog, 'utf8'), /中樞啟動失敗/)
             await sleep(10)
+        })
+    })
+
+    describe('交接、釋放與hook片段之輸出(R13)', () => {
+        //project, 建一個含.git之暫存專案夾(git根即該夾)
+        let project = (name) => {
+            let d = path.join(fx.root, 'proj', name)
+            fs.mkdirSync(path.join(d, '.git'), { recursive: true })
+            return d
+        }
+
+        it('--handover使持有者以4結束且訊息指出對象名', async () => {
+            let pm = fx.cli('eventStream.mjs', ['--target', 'hand-1', '--max-minutes', '2', ...P()], {})
+            await waitFor(() => fs.existsSync(paths.lockFile('hand-1')), 20000, '持有者已持鎖')
+            let r = await fx.cli('eventWait.mjs', ['--target', 'hand-1', '--handover', '--timeout-min', '0.02', ...P()], {})
+            assert.strictEqual(r.code, EVENT_EXIT.timeout, r.stderr)
+            let h = await pm
+            assert.strictEqual(h.code, 4, h.stderr)
+            assert.ok(h.stderr.includes('對象 hand-1 之本接收端已交接'), h.stderr)
+        })
+
+        it('runHook: 已有接收端者回busy; 持有者遇--handover請求回{ code: 0, state: handover }', async () => {
+            let a = project('a')
+            let opt = { port, eventRoot: fx.eventRoot, connectTimeoutMs: 5000, timeReconnect: 300, lockHeartbeatMs: 200 }
+            let cfg = { target: 'hk-1', timeoutMin: 0.5, remindMin: 30, attended: true, owner: a }
+            let pm = runHook(cfg, {}, opt)
+            await waitFor(() => fs.existsSync(paths.lockFile('hk-1')), 20000, '持有者已持鎖')
+            assert.deepStrictEqual(await runHook(cfg, {}, opt), { code: 0, stderr: '', state: 'busy' })
+            let r = await fx.cli('eventWait.mjs', ['--target', 'hk-1', '--handover', '--timeout-min', '0.02', '--owner', a, ...P()], {})
+            assert.strictEqual(r.code, EVENT_EXIT.timeout, r.stderr)
+            assert.deepStrictEqual(await pm, { code: 0, stderr: '', state: 'handover' })
+        })
+
+        it('擁有者紀錄寫不下者接收端以1結束, 不留對象鎖', async () => {
+            fs.writeFileSync(paths.ownerRoot, 'not a folder')
+            let r = await fx.cli('eventWait.mjs', ['--target', 'bad-2', '--timeout-min', '0.02', ...P()], {})
+            assert.strictEqual(r.code, EVENT_EXIT.fail, `${r.code} ${r.stderr}`)
+            assert.strictEqual(fs.existsSync(paths.lockFile('bad-2')), false)
+        })
+
+        it('--close-target寫不出釋放紀錄者以1結束並說明', async () => {
+            fs.writeFileSync(paths.ownerRoot, 'not a folder') //owners/為檔案: 紀錄無處可寫
+            let r = await cap(runAckCli, ['--close-target', 'bad-1', '--event-root', fx.eventRoot])
+            assert.strictEqual(r.code, EVENT_EXIT.fail, r.err)
+            assert.match(r.err, /執行失敗: /)
+        })
+
+        it('hook設定片段: --owner帶入命令; 未給則不帶', async () => {
+            let a = project('a')
+            let w = await cap(runHookConfigCli, ['--target', 'hc-1', '--owner', a])
+            assert.strictEqual(w.code, EVENT_EXIT.ok, w.err)
+            let cmd = JSON.parse(w.out).hooks.Stop[0].hooks[0].command
+            assert.ok(cmd.includes(`--owner "${path.resolve(a).split(path.sep).join('/')}"`), cmd)
+            let n = await cap(runHookConfigCli, ['--target', 'hc-1'])
+            assert.strictEqual(n.code, EVENT_EXIT.ok, n.err)
+            assert.ok(!JSON.parse(n.out).hooks.Stop[0].hooks[0].command.includes('--owner'), n.out)
         })
     })
 })

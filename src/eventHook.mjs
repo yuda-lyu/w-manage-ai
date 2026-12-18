@@ -43,15 +43,16 @@ function formatHookSummary({ target, inboxDir, events, remindMin, ackCmd }) {
  * 執行Stop hook之等候(eventWait --hook): 回傳離開碼與要寫入stderr之文字
  *
  * 非互動session(claude -p等, 環境變數CLAUDE_CODE_SESSION_ATTENDED不為'1')不等候, 立即回傳0; 同一對象已有接收端者回傳0;
- * 有待通知之事件回傳2(叫醒Claude); 逾時回傳0; 中樞不可連者回傳2並說明, 且同一對象於remindMin內不再以此叫醒(回傳0)
+ * 有待通知之事件回傳2(叫醒Claude); 逾時或交接給他接收端回傳0; 中樞不可連者回傳2並說明, 且同一對象於remindMin內不再以此叫醒(回傳0);
+ * 對象屬他專案者回傳5(非阻擋性錯誤, 不叫醒)並於stderr說明
  *
- * @param {Object} cfg 輸入{ target, timeoutMin, remindMin, attended }; attended為true時不檢查環境變數(供未設該變數之宿主)
+ * @param {Object} cfg 輸入{ target, timeoutMin, remindMin, attended, handover, owner, cwd }; attended為true時不檢查環境變數(供未設該變數之宿主); owner為專案根(未給者取env.CLAUDE_PROJECT_DIR, 再取cwd之專案根)
  * @param {Object} [env={}] 輸入hook行程之環境變數
  * @param {Object} [opt={}] 輸入設定物件(同waitEvent, 另有now)
- * @returns {Promise} 回傳Promise, resolve為{ code, stderr, state }, state為'non-interactive'、'busy'、'timeout'、'events'、'hub-down'或'hub-down-quiet'
+ * @returns {Promise} 回傳Promise, resolve為{ code, stderr, state }, state為'non-interactive'、'busy'、'timeout'、'handover'、'owner'、'events'、'hub-down'或'hub-down-quiet'
  */
 async function runHook(cfg, env = {}, opt = {}) {
-    let { target, timeoutMin, remindMin, attended = false } = cfg
+    let { target, timeoutMin, remindMin, attended = false, handover = false, owner = '', cwd } = cfg
     chkTarget(target)
     let rd = getOptReader('w-manage-ai runHook', opt)
     let now = rd.strict('now', Date.now, isfun, 'a function')
@@ -61,9 +62,15 @@ async function runHook(cfg, env = {}, opt = {}) {
         return { code: EVENT_EXIT.ok, stderr: '', state: 'non-interactive' }
     }
 
-    let r = await waitEvent({ target, timeoutMin, remindMin, hook: true }, opt)
+    let r = await waitEvent({ target, timeoutMin, remindMin, hook: true, handover, owner, cwd, env }, opt)
     if (r.state === 'busy') {
         return { code: EVENT_EXIT.ok, stderr: '', state: 'busy' }
+    }
+    if (r.state === 'owner') {
+        return { code: EVENT_EXIT.owner, stderr: `[事件通知] ${r.message}`, state: 'owner' }
+    }
+    if (r.state === 'handover') {
+        return { code: EVENT_EXIT.ok, stderr: '', state: 'handover' }
     }
     let fpDown = paths.hubDownFile(target)
     if (r.state !== 'hub-down' && !r.hubDown) {
@@ -93,19 +100,21 @@ async function runHook(cfg, env = {}, opt = {}) {
 /**
  * 產出Stop hook之設定片段(只產出內容, 不寫任何設定檔): 以hooks.Stop掛一個asyncRewake之command hook, 命令為本套件之eventWait.mjs --hook
  *
- * @param {Object} cfg 輸入{ target, timeoutSec, remindMin, port, eventRoot, attended, nodePath, scriptPath }
+ * @param {Object} cfg 輸入{ target, timeoutSec, remindMin, port, eventRoot, attended, handover, owner, nodePath, scriptPath }
  * @param {String} cfg.target 輸入對象名
  * @param {Number} [cfg.timeoutSec=3600] 輸入hook之timeout(秒, 120至86400之整數; 3600已實測可用); 等候時間為其減1分鐘(至少1分鐘, 故下限為120秒), 於hook被終止前自行結束
  * @param {Number} [cfg.remindMin=30] 輸入未確認事件之提醒間隔(分鐘, 0至525600)
  * @param {Number} [cfg.port] 輸入中樞埠(1至65535之整數; 未給則用預設)
  * @param {String} [cfg.eventRoot] 輸入事件根目錄(非空字串; 未給則用預設)
  * @param {Boolean} [cfg.attended=false] 輸入是否加--attended(於未設CLAUDE_CODE_SESSION_ATTENDED之宿主強制視為互動)
+ * @param {Boolean} [cfg.handover=false] 輸入是否加--handover(每次回合結束起之hook皆請現有接收端交接, 含本session自己之eventStream)
+ * @param {String} [cfg.owner] 輸入專案根(非空字串, 寫入命令前轉為絕對路徑; 未給則hook以CLAUDE_PROJECT_DIR或cwd判定)
  * @param {String} [cfg.nodePath] 輸入node絕對路徑(預設為目前之node)
  * @param {String} [cfg.scriptPath] 輸入eventWait.mjs絕對路徑(預設為本套件根目錄之eventWait.mjs)
- * @returns {Object} 回傳{ settings, command, timeoutMin }, settings為可貼入settings.json之物件; 命令以雙引號包住路徑, 故nodePath、scriptPath、eventRoot不得含雙引號、反引號、$、%與控制字元(拋EVENT_INVALID)
+ * @returns {Object} 回傳{ settings, command, timeoutMin }, settings為可貼入settings.json之物件; 命令以雙引號包住路徑, 故nodePath、scriptPath、eventRoot、owner不得含雙引號、反引號、$、%與控制字元(拋EVENT_INVALID)
  */
 function getEventHookConfig(cfg) {
-    let { target, timeoutSec = 3600, remindMin = 30, port, eventRoot, attended = false, nodePath = process.execPath, scriptPath = fileURLToPath(new URL('../eventWait.mjs', import.meta.url)) } = cfg
+    let { target, timeoutSec = 3600, remindMin = 30, port, eventRoot, attended = false, handover = false, owner, nodePath = process.execPath, scriptPath = fileURLToPath(new URL('../eventWait.mjs', import.meta.url)) } = cfg
     chkTarget(target)
     if (!Number.isInteger(timeoutSec) || timeoutSec < 120 || timeoutSec > 86400) {
         throw new EventError('EVENT_INVALID', 'timeoutSec須為120至86400之整數')
@@ -119,7 +128,7 @@ function getEventHookConfig(cfg) {
     if (eventRoot !== undefined && !isPathStr(eventRoot)) {
         throw new EventError('EVENT_INVALID', 'eventRoot須為非空字串')
     }
-    for (let [k, v] of [['nodePath', nodePath], ['scriptPath', scriptPath], ['eventRoot', eventRoot]]) {
+    for (let [k, v] of [['nodePath', nodePath], ['scriptPath', scriptPath], ['eventRoot', eventRoot], ['owner', owner]]) {
         if (v !== undefined && (!isPathStr(v) || /["`$%\p{Cc}]/u.test(v))) {
             throw new EventError('EVENT_INVALID', `${k}須為非空路徑, 且不得含雙引號、反引號、$、%與控制字元(hook命令以雙引號包住路徑)`)
         }
@@ -134,6 +143,12 @@ function getEventHookConfig(cfg) {
     }
     if (attended === true) {
         parts.push('--attended')
+    }
+    if (handover === true) {
+        parts.push('--handover')
+    }
+    if (owner !== undefined) {
+        parts.push('--owner', `"${toFwd(path.resolve(owner))}"`)
     }
     let command = parts.join(' ')
     let settings = { hooks: { Stop: [{ hooks: [{ type: 'command', command, timeout: timeoutSec, asyncRewake: true }] }] } }

@@ -1,7 +1,7 @@
 import { getEventPaths } from './eventCommon.mjs'
 import { startEventHub, ensureEventHub } from './eventHub.mjs'
 import { eventSend } from './eventSend.mjs'
-import { waitEvent, streamEvent, ackEvent } from './eventWait.mjs'
+import { waitEvent, streamEvent, ackEvent, closeTarget } from './eventWait.mjs'
 import { runHook, getEventHookConfig } from './eventHook.mjs'
 
 
@@ -21,6 +21,7 @@ let WManageAiEvent = {
     waitEvent,
     streamEvent,
     ackEvent,
+    closeTarget,
     runHook,
     getEventHookConfig,
 }

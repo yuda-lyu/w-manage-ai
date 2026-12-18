@@ -3,7 +3,7 @@ import { EVENT_EXIT, EventError, getEventPaths, isTarget, isPathStr } from './ev
 import { appendLog, fmtTime, toNum, toInt } from './cliCommon.mjs'
 import { startEventHub, ensureEventHub } from './eventHub.mjs'
 import { eventSend } from './eventSend.mjs'
-import { waitEvent, streamEvent, ackEvent } from './eventWait.mjs'
+import { waitEvent, streamEvent, ackEvent, closeTarget } from './eventWait.mjs'
 import { runHook, getEventHookConfig } from './eventHook.mjs'
 
 
@@ -81,6 +81,26 @@ function readTarget(o) {
     }
     return o['--target']
 }
+
+
+//readOwnerFlag, 取--owner(專案根); 未給回傳''; 空字串與含NUL者拋錯(空字串會被解析為目前之工作目錄)
+function readOwnerFlag(o) {
+    if (o['--owner'] === undefined) {
+        return ''
+    }
+    if (!isPathStr(o['--owner'])) {
+        throw new Error('--owner 須為非空之資料夾路徑')
+    }
+    return o['--owner']
+}
+
+
+//busyText, 對象已有接收端之訊息
+let busyText = (target, holder, handover) => `對象 ${target} 已有接收端在等候${holder && holder.pid ? `(pid ${holder.pid})` : ''}${handover ? '; 持有者未於10秒內交接(可能為不支援--handover之舊版接收端)' : ''}`
+
+
+//HANDED_TEXT, 本接收端已交接給他接收端之訊息(離開碼4)
+let HANDED_TEXT = (target) => `對象 ${target} 之本接收端已交接給另一接收端(--handover), 結束; 尚未列出之事件由接手者收到, 勿以--handover重起`
 
 
 //readMinutes, 取分鐘數參數(十進位非負數, 可含小數); 未給用預設; positive為true時須大於0
@@ -277,24 +297,25 @@ async function runSendCli(args, env = {}) {
 }
 
 
-let usageWait = '用法: node eventWait.mjs --target <名稱> [--timeout-min N] [--remind-min N] [--hook [--attended]] [--port N] [--event-root 資料夾]'
+let usageWait = '用法: node eventWait.mjs --target <名稱> [--timeout-min N] [--remind-min N] [--handover] [--owner 專案資料夾] [--hook [--attended]] [--port N] [--event-root 資料夾]'
 
 /**
  * 執行eventWait.mjs(可注入, 供測試): 單次等候事件
  *
- * 一般模式: 有待通知之事件即逐則以一行JSON印出並回傳0; 逾時回傳3; 對象已有接收端回傳4; 中樞不可連回傳1
- * --hook模式(Stop hook, asyncRewake): 非互動session不等候, 立即回傳0; 有事件時於stderr印摘要並回傳2(叫醒Claude), 逾時或已有接收端回傳0
+ * 一般模式: 有待通知之事件即逐則以一行JSON印出並回傳0; 逾時回傳3; 對象已有接收端或本接收端已交接給他者回傳4; 對象屬他專案回傳5; 中樞不可連回傳1
+ * --hook模式(Stop hook, asyncRewake): 非互動session不等候, 立即回傳0; 有事件時於stderr印摘要並回傳2(叫醒Claude), 逾時、已有接收端或已交接回傳0, 對象屬他專案回傳5
+ * --handover: 對象已有接收端時請其結束並接手(10秒內未交接者回傳4); --owner: 指定專案根(預設為cwd往上含.git之夾, hook模式優先取CLAUDE_PROJECT_DIR)
  *
  * @param {Array} args 輸入命令列參數
  * @param {Object} [env={}] 輸入執行環境: opt為轉傳各函數之設定, out與err為輸出函數, env為hook行程之環境變數(預設process.env), stdinText為hook之stdin(未給則讀process.stdin), handleSignals為是否接收SIGINT與SIGTERM並正常停止
- * @returns {Promise} 回傳Promise, resolve為離開碼: 0=有事件(或hook之不叫醒), 1=其他失敗(含中樞不可連), 2=參數錯誤(hook模式為叫醒Claude), 3=逾時, 4=對象已有接收端
+ * @returns {Promise} 回傳Promise, resolve為離開碼: 0=有事件(或hook之不叫醒), 1=其他失敗(含中樞不可連), 2=參數錯誤(hook模式為叫醒Claude), 3=逾時, 4=對象已有接收端或已交接, 5=對象屬他專案
  */
 async function runWaitCli(args, env = {}) {
     let out = env.out ?? ((s) => console.log(s))
     let printErr = env.err ?? ((s) => console.error(s))
     let cfg = null
     try {
-        let { o } = parseEventFlags(args, { values: ['--target', '--timeout-min', '--remind-min', '--port', '--event-root'], flags: ['--hook', '--attended'] })
+        let { o } = parseEventFlags(args, { values: ['--target', '--timeout-min', '--remind-min', '--owner', '--port', '--event-root'], flags: ['--hook', '--attended', '--handover'] })
         if (o['--attended'] && !o['--hook']) {
             throw new Error('--attended 須配 --hook')
         }
@@ -303,6 +324,8 @@ async function runWaitCli(args, env = {}) {
             target: readTarget(o),
             hook,
             attended: o['--attended'] === true,
+            handover: o['--handover'] === true,
+            owner: readOwnerFlag(o),
             timeoutMin: readMinutes(o, '--timeout-min', hook ? 55 : 30, true),
             remindMin: readMinutes(o, '--remind-min', 30, false),
             opt: readPortRoot(o),
@@ -319,7 +342,7 @@ async function runWaitCli(args, env = {}) {
             if (env.stdinText === undefined) {
                 await readStdin()
             }
-            let r = await runHook({ target: cfg.target, timeoutMin: cfg.timeoutMin, remindMin: cfg.remindMin, attended: cfg.attended }, env.env ?? process.env, opt)
+            let r = await runHook({ target: cfg.target, timeoutMin: cfg.timeoutMin, remindMin: cfg.remindMin, attended: cfg.attended, handover: cfg.handover, owner: cfg.owner }, env.env ?? process.env, opt)
             if (r.stderr !== '') {
                 printErr(r.stderr)
             }
@@ -332,7 +355,7 @@ async function runWaitCli(args, env = {}) {
     }
 
     try {
-        let r = await waitEvent({ target: cfg.target, timeoutMin: cfg.timeoutMin, remindMin: cfg.remindMin, signal: bindSignals(env) }, opt)
+        let r = await waitEvent({ target: cfg.target, timeoutMin: cfg.timeoutMin, remindMin: cfg.remindMin, handover: cfg.handover, owner: cfg.owner, signal: bindSignals(env) }, opt)
         if (r.state === 'events') {
             for (let x of r.events) {
                 out(lineOf(x))
@@ -347,7 +370,15 @@ async function runWaitCli(args, env = {}) {
             return EVENT_EXIT.timeout
         }
         if (r.state === 'busy') {
-            printErr(`對象 ${cfg.target} 已有接收端在等候${r.holder && r.holder.pid ? `(pid ${r.holder.pid})` : ''}`)
+            printErr(busyText(cfg.target, r.holder, cfg.handover))
+            return EVENT_EXIT.busy
+        }
+        if (r.state === 'owner') {
+            printErr(r.message)
+            return EVENT_EXIT.owner
+        }
+        if (r.state === 'handover') {
+            printErr(HANDED_TEXT(cfg.target))
             return EVENT_EXIT.busy
         }
         if (r.state === 'aborted') {
@@ -364,25 +395,27 @@ async function runWaitCli(args, env = {}) {
 }
 
 
-let usageStream = '用法: node eventStream.mjs --target <名稱> [--max-minutes N] [--remind-min N] [--port N] [--event-root 資料夾]'
+let usageStream = '用法: node eventStream.mjs --target <名稱> [--max-minutes N] [--remind-min N] [--handover] [--owner 專案資料夾] [--port N] [--event-root 資料夾]'
 
 /**
  * 執行eventStream.mjs(可注入, 供測試): 供Monitor使用之串流, 啟動時先印待通知之事件, 其後每有新事件(或到期之提醒)即印一行JSON; 滿--max-minutes(預設29)結束
  *
  * @param {Array} args 輸入命令列參數
  * @param {Object} [env={}] 輸入執行環境: opt為轉傳各函數之設定, out與err為輸出函數, handleSignals為是否接收SIGINT與SIGTERM並正常停止, signal為測試用之AbortSignal
- * @returns {Promise} 回傳Promise, resolve為離開碼: 0=正常結束(滿時或被中止), 1=失敗(含中樞不可連), 2=參數錯誤, 4=對象已有接收端
+ * @returns {Promise} 回傳Promise, resolve為離開碼: 0=正常結束(滿時或被中止), 1=失敗(含中樞不可連), 2=參數錯誤, 4=對象已有接收端或本接收端已交接, 5=對象屬他專案
  */
 async function runStreamCli(args, env = {}) {
     let out = env.out ?? ((s) => console.log(s))
     let printErr = env.err ?? ((s) => console.error(s))
     let cfg = null
     try {
-        let { o } = parseEventFlags(args, { values: ['--target', '--max-minutes', '--remind-min', '--port', '--event-root'] })
+        let { o } = parseEventFlags(args, { values: ['--target', '--max-minutes', '--remind-min', '--owner', '--port', '--event-root'], flags: ['--handover'] })
         cfg = {
             target: readTarget(o),
             maxMinutes: readMinutes(o, '--max-minutes', 29, true),
             remindMin: readMinutes(o, '--remind-min', 30, false),
+            handover: o['--handover'] === true,
+            owner: readOwnerFlag(o),
             opt: readPortRoot(o),
         }
     }
@@ -392,9 +425,17 @@ async function runStreamCli(args, env = {}) {
     let opt = { ...(env.opt ?? {}), ...cfg.opt }
     try {
         let signal = env.signal ?? bindSignals(env)
-        let r = await streamEvent({ target: cfg.target, maxMinutes: cfg.maxMinutes, remindMin: cfg.remindMin, signal, onEvents: (list) => list.forEach((x) => out(lineOf(x))) }, opt)
+        let r = await streamEvent({ target: cfg.target, maxMinutes: cfg.maxMinutes, remindMin: cfg.remindMin, handover: cfg.handover, owner: cfg.owner, signal, onEvents: (list) => list.forEach((x) => out(lineOf(x))) }, opt)
         if (r.state === 'busy') {
-            printErr(`對象 ${cfg.target} 已有接收端在等候${r.holder && r.holder.pid ? `(pid ${r.holder.pid})` : ''}`)
+            printErr(busyText(cfg.target, r.holder, cfg.handover))
+            return EVENT_EXIT.busy
+        }
+        if (r.state === 'owner') {
+            printErr(r.message)
+            return EVENT_EXIT.owner
+        }
+        if (r.state === 'handover') {
+            printErr(HANDED_TEXT(cfg.target))
             return EVENT_EXIT.busy
         }
         if (r.state === 'hub-down') {
@@ -410,28 +451,61 @@ async function runStreamCli(args, env = {}) {
 }
 
 
-let usageAck = '用法: node eventAck.mjs --target <名稱> [--event-root 資料夾] <事件id>...'
+let usageAck = '用法: node eventAck.mjs --target <名稱> [--event-root 資料夾] <事件id>...\n      node eventAck.mjs --close-target <名稱> [--owner 專案資料夾] [--event-root 資料夾]'
 
 /**
- * 執行eventAck.mjs(可注入, 供測試): 確認事件已處理(移入_done/, 保留7天)
+ * 執行eventAck.mjs(可注入, 供測試): 確認事件已處理(移入_done/, 保留7天); 或以--close-target於任務結束時釋放對象名
  *
  * @param {Array} args 輸入命令列參數
  * @param {Object} [env={}] 輸入執行環境: opt為轉傳之設定, out與err為輸出函數
- * @returns {Promise} 回傳Promise, resolve為離開碼: 0=全部已確認(含先前已確認者), 1=有查無之id, 2=參數錯誤
+ * @returns {Promise} 回傳Promise, resolve為離開碼: 0=全部已確認(含先前已確認者)或已釋放, 1=有查無之id或其他失敗, 2=參數錯誤, 4=釋放時持有者未交接, 5=釋放他專案之對象
  */
 async function runAckCli(args, env = {}) {
     let out = env.out ?? ((s) => console.log(s))
     let printErr = env.err ?? ((s) => console.error(s))
     let cfg = null
     try {
-        let { o, pos } = parseEventFlags(args, { values: ['--target', '--event-root'], positional: true })
-        if (pos.length === 0) {
-            throw new Error('缺少事件id')
+        let { o, pos } = parseEventFlags(args, { values: ['--target', '--close-target', '--owner', '--event-root'], positional: true })
+        if (o['--close-target'] !== undefined) {
+            if (o['--target'] !== undefined || pos.length > 0) {
+                throw new Error('--close-target 不可與 --target 或事件id並用')
+            }
+            if (!isTarget(o['--close-target'])) {
+                throw new Error('--close-target 須為英數、底線、連字號組成之1至64字元(不可為_all)')
+            }
+            cfg = { close: o['--close-target'], owner: readOwnerFlag(o), opt: readPortRoot(o, false) }
         }
-        cfg = { target: readTarget(o), ids: pos, opt: readPortRoot(o, false) }
+        else {
+            if (o['--owner'] !== undefined) {
+                throw new Error('--owner 須配 --close-target')
+            }
+            if (pos.length === 0) {
+                throw new Error('缺少事件id')
+            }
+            cfg = { target: readTarget(o), ids: pos, opt: readPortRoot(o, false) }
+        }
     }
     catch (err) {
         return printUsageError(env, err, usageAck)
+    }
+    if (cfg.close !== undefined) {
+        try {
+            let r = await closeTarget({ target: cfg.close, owner: cfg.owner }, { ...(env.opt ?? {}), ...cfg.opt })
+            if (r.state === 'owner') {
+                printErr(r.message)
+                return EVENT_EXIT.owner
+            }
+            if (r.state === 'busy') {
+                printErr(busyText(cfg.close, r.holder, true))
+                return EVENT_EXIT.busy
+            }
+            out(`已釋放對象 ${cfg.close}(未確認事件 ${r.moved.length} 則移入 _done/; 任何專案皆可再訂閱此名)`)
+            return EVENT_EXIT.ok
+        }
+        catch (err) {
+            printErr(`執行失敗: ${err.message}`)
+            return EVENT_EXIT.fail
+        }
     }
     try {
         let r = ackEvent(cfg.target, cfg.ids, { ...(env.opt ?? {}), ...cfg.opt })
@@ -457,7 +531,7 @@ async function runAckCli(args, env = {}) {
 }
 
 
-let usageHookConfig = '用法: node eventHookConfig.mjs --target <名稱> [--timeout-sec N] [--remind-min N] [--attended] [--port N] [--event-root 資料夾]'
+let usageHookConfig = '用法: node eventHookConfig.mjs --target <名稱> [--timeout-sec N] [--remind-min N] [--attended] [--handover] [--owner 專案資料夾] [--port N] [--event-root 資料夾]'
 
 /**
  * 執行eventHookConfig.mjs(可注入, 供測試): 印出Stop hook之設定片段(JSON, 輸出至out); 使用說明另輸出至err; 不寫任何設定檔
@@ -472,12 +546,13 @@ async function runHookConfigCli(args, env = {}) {
     let cfg = null
     let r = null
     try {
-        let { o } = parseEventFlags(args, { values: ['--target', '--timeout-sec', '--remind-min', '--port', '--event-root'], flags: ['--attended'] })
+        let { o } = parseEventFlags(args, { values: ['--target', '--timeout-sec', '--remind-min', '--owner', '--port', '--event-root'], flags: ['--attended', '--handover'] })
         let timeoutSec = o['--timeout-sec'] === undefined ? 3600 : toInt(o['--timeout-sec'])
         if (!(timeoutSec >= 120 && timeoutSec <= 86400)) {
             throw new Error('--timeout-sec 須為120至86400之整數秒')
         }
-        cfg = { target: readTarget(o), timeoutSec, remindMin: readMinutes(o, '--remind-min', 30, false), attended: o['--attended'] === true, ...readPortRoot(o) }
+        let owner = readOwnerFlag(o)
+        cfg = { target: readTarget(o), timeoutSec, remindMin: readMinutes(o, '--remind-min', 30, false), attended: o['--attended'] === true, handover: o['--handover'] === true, ...(owner === '' ? {} : { owner }), ...readPortRoot(o) }
         //設定片段之驗證(路徑含不支援之字元等)亦屬參數錯誤, 一併以用法錯誤回報
         r = getEventHookConfig({ ...cfg, ...(env.nodePath ? { nodePath: env.nodePath } : {}), ...(env.scriptPath ? { scriptPath: env.scriptPath } : {}) })
     }

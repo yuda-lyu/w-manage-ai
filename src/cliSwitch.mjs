@@ -2,7 +2,7 @@ import fs from 'fs'
 import WManageAi from './WManageAi.mjs'
 import { isSingle } from './claudeMulti.mjs'
 import { EXIT, singleHelp } from './cliCommon.mjs'
-import { SESSION_HINT } from './claudeSwitchLog.mjs'
+import { getSessionHint } from './claudeSwitchLog.mjs'
 
 
 let { listClaude, switchClaude, getClaudePaths } = WManageAi
@@ -12,7 +12,7 @@ let { listClaude, switchClaude, getClaudePaths } = WManageAi
  * 執行claudeSwitch.mjs(可注入, 供測試); 回傳離開碼
  *
  * @param {Array} args 輸入命令列參數, 第1個為目標email
- * @param {Object} [env={}] 輸入執行環境: opt為轉傳各函數之設定, out與err為輸出函數, observeMs為切換後再看一次全域設定之等待毫秒(預設3000, 0為不看)
+ * @param {Object} [env={}] 輸入執行環境: opt為轉傳各函數之設定, out與err為輸出函數, observeMs為切換後再看一次全域設定之等待毫秒(預設3000, 0為不看), env為切換後提示所讀之環境變數(預設process.env)
  * @returns {Promise} 回傳Promise, resolve為離開碼: 0=已切換或已是該帳號; 1=用法錯誤或切換失敗; 4=本機槽位不足2個(說明後結束, 不切換)
  */
 async function runSwitchCli(args, env = {}) {
@@ -44,7 +44,7 @@ async function runSwitchCli(args, env = {}) {
             out(`注意: ${w}`)
         }
         if (!r.already && !r.changed) {
-            out(SESSION_HINT)
+            out(getSessionHint(env.env ?? process.env))
         }
 
         //再看一次全域設定之帳號是否被Claude Code改回(僅供觀察)

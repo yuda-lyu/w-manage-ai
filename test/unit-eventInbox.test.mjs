@@ -1,14 +1,16 @@
+import './tools/testHome.mjs'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { spawn } from 'child_process'
+import { spawn, spawnSync } from 'child_process'
 import { fileURLToPath } from 'url'
 import assert from 'assert'
 import {
     DEFAULT_PORT, CONTENT_MAX_BYTES, DONE_KEEP_MS, EVENT_EXIT, HOOK_WAKE, EventError, getEventPaths, getEventPort, isTarget, chkTarget, isEventId, buildEvent, isEventShape,
     writeFileAtomic, readJson, readEventToken, ensureEventToken, sanitizeLine
 } from '../src/eventCommon.mjs'
-import { writeInbox, listInbox, readNotified, dueEvents, markNotified, ackInbox, cleanDone, isAlive, acquireTargetLock } from '../src/eventInbox.mjs'
+import { writeInbox, listInbox, readNotified, dueEvents, markNotified, ackInbox, cleanDone, isAlive, acquireTargetLock, acquireTargetLockHandover } from '../src/eventInbox.mjs'
+import { releaseOwner } from '../src/eventOwner.mjs'
 import { createEventFixture, sleep, waitFor } from './tools/eventFixture.mjs'
 
 
@@ -57,8 +59,8 @@ describe('unit-eventInbox', function() {
             assert.throws(() => getEventPort({ port: 'x' }), /port/)
         })
 
-        it('離開碼: 0成功、1失敗、2參數錯誤、3逾時、4已有接收端(0、1、2與claude類同義)', () => {
-            assert.deepStrictEqual(EVENT_EXIT, { ok: 0, fail: 1, usage: 2, timeout: 3, busy: 4 })
+        it('離開碼: 0成功、1失敗、2參數錯誤、3逾時、4已有接收端、5對象由他專案使用(0、1、2與claude類同義)', () => {
+            assert.deepStrictEqual(EVENT_EXIT, { ok: 0, fail: 1, usage: 2, timeout: 3, busy: 4, owner: 5 })
         })
 
         it('對象名: 英數底線連字號1至64字元; _all只供發布; 含斜線、小數點、萬用字元、空白、空字串、65字元者無效', () => {
@@ -378,6 +380,54 @@ describe('unit-eventInbox', function() {
             await waitFor(() => h.isCompromised(), 5000, 'compromised')
             h.release()
             assert.strictEqual(JSON.parse(fs.readFileSync(paths.lockFile('alpha'), 'utf8')).owner, 'other')
+        })
+
+        it('交接請求: 只有指向本持有者且請求行程存活者才呼叫onHandover, 且只呼叫一次', async () => {
+            let calls = 0
+            let h = acquireTargetLock(paths, 'alpha', { heartbeatMs: 30, onHandover: () => calls++ })
+            let me = JSON.parse(fs.readFileSync(paths.lockFile('alpha'), 'utf8')).owner
+            let gone = spawnSync(process.execPath, ['-e', '0'], { windowsHide: true }).pid //已結束之行程
+            let fp = paths.handoverFile('alpha')
+            for (let text of ['null', '"x"', '{ broken', JSON.stringify({ holder: 'other', by: process.pid }), JSON.stringify({ holder: me, by: gone }), JSON.stringify({ holder: me })]) {
+                fs.writeFileSync(fp, text)
+                await sleep(150)
+                assert.strictEqual(calls, 0, text)
+            }
+            assert.strictEqual(h.isCompromised(), false)
+            fs.writeFileSync(fp, JSON.stringify({ holder: me, by: process.pid }))
+            await waitFor(() => calls > 0, 5000, 'onHandover')
+            await sleep(150)
+            assert.strictEqual(calls, 1)
+            h.release()
+        })
+
+        it('交接等候之預算為0者: 不請求交接、不再問, 直接回busy', async () => {
+            let h = acquireTargetLock(paths, 'alpha')
+            let asks = 0
+            let now = Date.now
+            let t = now()
+            let r = null
+            Date.now = () => t //時鐘停住: 期限恰等於現在
+            try {
+                r = await acquireTargetLockHandover(paths, 'alpha', {}, { timeoutMs: 0, pollMs: 10, canAsk: () => ++asks < 5 })
+            }
+            finally {
+                Date.now = now
+            }
+            assert.strictEqual(r.busy, true)
+            assert.strictEqual(asks, 0)
+            assert.strictEqual(fs.existsSync(paths.handoverFile('alpha')), false)
+            h.release()
+        })
+
+        it('釋放時刻之邊界: 時間不晚於釋放者不寫入亦不交付, 晚1毫秒者照常', () => {
+            let at = Date.parse('2026-01-02T03:04:05.000Z')
+            releaseOwner(paths, 'alpha', at)
+            let mk = (id, t) => ({ id, target: 'alpha', type: 't', source: 's', time: new Date(t).toISOString(), content: 'x', meta: null })
+            assert.strictEqual(writeInbox(paths, 'alpha', mk('at', at)), 'closed')
+            assert.strictEqual(writeInbox(paths, 'alpha', mk('after', at + 1)), 'new')
+            fs.writeFileSync(path.join(paths.inboxDir('alpha'), 'old.json'), JSON.stringify(mk('old', at))) //釋放與寫入交錯而落檔者
+            assert.deepStrictEqual(dueEvents(paths, 'alpha', { remindMs: 1000, now: at + 5 }).map((x) => x.ev.id), ['after'])
         })
 
         it('對象名無效者拋EVENT_INVALID', () => {
