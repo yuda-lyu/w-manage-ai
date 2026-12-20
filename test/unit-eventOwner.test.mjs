@@ -2,13 +2,11 @@ import './tools/testHome.mjs'
 import fs from 'fs'
 import path from 'path'
 import assert from 'assert'
-import { EVENT_EXIT, getEventPaths, readEventToken, HOST } from '../src/eventCommon.mjs'
+import { EVENT_EXIT, getEventPaths } from '../src/eventCommon.mjs'
 import { writeInbox, listInbox, acquireTargetLock } from '../src/eventInbox.mjs'
-import { openReceiver } from '../src/eventReceiver.mjs'
 import { waitEvent, streamEvent, closeTarget } from '../src/eventWait.mjs'
 import { readOwner } from '../src/eventOwner.mjs'
 import { spawnSync } from 'child_process'
-import { startEventHub } from '../src/eventHub.mjs'
 import { eventSend } from '../src/eventSend.mjs'
 import { ensureEventHub } from '../src/eventHub.mjs'
 import { getEventHookConfig, ATTENDED_ENV } from '../src/eventHook.mjs'
@@ -64,8 +62,8 @@ describe('unit-eventOwner', function() {
     beforeEach(async () => {
         fx = createEventFixture('owner')
         paths = getEventPaths({ eventRoot: fx.eventRoot })
-        port = await getFreePort()
-        hub = await fx.startHub({ port })
+        hub = await fx.startHub()
+        port = hub.port
     })
 
     afterEach(async () => {
@@ -438,9 +436,13 @@ describe('unit-eventOwner', function() {
             let a = project('a')
             let b = project('b')
             let handed = false
-            let held = acquireTargetLock(paths, 'ho-6', { role: 'stream', heartbeatMs: 100, onHandover: () => {
-                handed = true
-            } })
+            let held = acquireTargetLock(paths, 'ho-6', {
+                role: 'stream',
+                heartbeatMs: 100,
+                onHandover: () => {
+                    handed = true
+                }
+            })
             let lockFile = paths.lockFile('ho-6')
             let orig = fs.openSync
             let done = false
@@ -468,9 +470,13 @@ describe('unit-eventOwner', function() {
             let a = project('a')
             let b = project('b')
             let handed = false
-            let held = acquireTargetLock(paths, 'ho-7', { role: 'stream', heartbeatMs: 100, onHandover: () => {
-                handed = true
-            } })
+            let held = acquireTargetLock(paths, 'ho-7', {
+                role: 'stream',
+                heartbeatMs: 100,
+                onHandover: () => {
+                    handed = true
+                }
+            })
             let lockFile = paths.lockFile('ho-7')
             let orig = fs.openSync
             let done = false
@@ -506,10 +512,10 @@ describe('unit-eventOwner', function() {
 
         it('代收寫入失敗: 由broker重送至多5次後放棄該則並記錄, 失敗次數依對象與id分別計, 不擋其他事件', async () => {
             let lines = []
-            let port2 = await getFreePort()
             let fx2 = createEventFixture('holdfail')
             let p2 = getEventPaths({ eventRoot: fx2.eventRoot })
-            let h2 = await startEventHub({ port: port2, eventRoot: fx2.eventRoot, log: (l) => lines.push(l) })
+            let h2 = await fx2.startHub({ opt: { log: (l) => lines.push(l) } })
+            let port2 = h2.port
             try {
                 for (let t of ['bad-a', 'bad-b']) {
                     fs.mkdirSync(p2.inboxRoot, { recursive: true })
@@ -566,9 +572,15 @@ describe('unit-eventOwner', function() {
             await waitFor(() => oldSeen.includes('ho2-probe'), 20000, '持有者已上線')
             await sleep(500) //probe抵達時可能另排了一次合併印出(100ms, 同一事件迴圈依到期順序執行): 待其跑完, 下一則才確定不由舊持有者印出
             writeInbox(paths, 'ho-2', ev('ho2-unprinted', 'ho-2')) //已收入收件匣而未印出
-            let pmNew = streamEvent({ ...cfg, target: 'ho-2', handover: true, onEvents: (l) => {
-                l.forEach((x) => newSeen.push(x.ev.id))
-            }, signal: ac.signal }, opt({ settleMs: 100 }))
+            let pmNew = streamEvent({
+                ...cfg,
+                target: 'ho-2',
+                handover: true,
+                onEvents: (l) => {
+                    l.forEach((x) => newSeen.push(x.ev.id))
+                },
+                signal: ac.signal
+            }, opt({ settleMs: 100 }))
             let sent = []
             for (let i = 0; i < 6; i++) {
                 await send('ho-2', `burst${i}`, `ho2-b${i}`)
@@ -630,9 +642,13 @@ describe('unit-eventOwner', function() {
         it('函式庫之handover、owner、cwd給了非預期值視為未給: 非true不請求交接, 非非空字串之owner以cwd判定專案', async () => {
             let a = project('a')
             let asked = 0
-            let lock = acquireTargetLock(paths, 'ho-k3', { role: 'stream', heartbeatMs: 100, onHandover: () => {
-                asked++
-            } })
+            let lock = acquireTargetLock(paths, 'ho-k3', {
+                role: 'stream',
+                heartbeatMs: 100,
+                onHandover: () => {
+                    asked++
+                }
+            })
             try {
                 for (let handover of ['false', 1, 'true']) {
                     let w = await waitEvent({ target: 'ho-k3', timeoutMin: 0.02, remindMin: 30, handover, owner: a }, opt({ handoverTimeoutMs: 600 }))

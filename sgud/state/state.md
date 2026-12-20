@@ -19,7 +19,7 @@
 | 偵測未經本套件之帳號切換並標記槽位「可能過期」(晚於 1.0.12) | `claudeList`、`claudeSwitch`、`claudeRotate`、`claudeCapture`(`src/claudeActive.mjs`;紀錄 `<slotsRoot>/_active.json`) | 完成,`test/unit-claudeActive.test.mjs` 30 案(替身設定夾與槽位夾);真實帳號與真實外部切換未實測 | R14 |
 
 - 帳號類測試 344 案(各檔:claudeActive 30、claudeAutostart 41、claudeRotate 27、cliClaude 73、listClaude 22、startRotateClaude 19、switchClaude 15、switchLog 54、watchClaude 63),假憑證、注入額度,不連網;含真實子行程者以假家目錄(`USERPROFILE`、`HOME`、`CLAUDE_CONFIG_DIR`)隔離,不碰真實帳號.
-- 測試行程本身之家目錄防護:各 `test/*.test.mjs` 之第一個 import 為 `./tools/testHome.mjs`,於受測模組載入前把 `USERPROFILE`、`HOME` 指向本行程專用之 `test/_tmp/home-*` 並移除 `CLAUDE_CONFIG_DIR`,故行程內呼叫漏給 `eventRoot`、`slotsRoot`、`configDir` 者落在假家目錄(無中樞權杖、無帳號資料),碰不到真實事件根、`~/.claude` 與槽位;守門 `test/unit-testHome.test.mjs`(3 案).全套 `npm test` 共 506 案(帳號 344、事件 159、守門 3).
+- 測試行程本身之家目錄防護:各 `test/*.test.mjs` 之第一個 import 為 `./tools/testHome.mjs`,於受測模組載入前把 `USERPROFILE`、`HOME` 指向本行程專用之 `test/_tmp/home-*` 並移除 `CLAUDE_CONFIG_DIR`,故行程內呼叫漏給 `eventRoot`、`slotsRoot`、`configDir` 者落在假家目錄(無中樞權杖、無帳號資料),碰不到真實事件根、`~/.claude` 與槽位;守門 `test/unit-testHome.test.mjs`(3 案).全套 `npm test` 共 509 案(帳號 344、事件 159、家目錄守門 3、夾具取埠 3,見下〈測試之跑法〉).
 - 槽位位置:`%USERPROFILE%\.w-manage-ai\claude\<email>\`(`.credentials.json` 原文、`.claude.json` 只含 `oauthAccount`、`meta.json`);全域設定備份於 `_backup\`(留最近 5 份);輪換帳本 `_rotate.json`、輪換鎖 `_rotate.lock`;監看登錄 `_watch.json`、停止請求 `_watch.stop`、登錄互斥 `_watch.lock`;開機監看之預設 log `_watch.log`(由 `claudeAutostart.mjs` 之 XML 指定).
 - 已知缺口:①Claude Code 2.1.346 之 `.storage-write.lock` 位置與參數未實測(現取 `<configDir>/.storage-write.lock`);②`startRotateClaude` 之系統錯誤摘要分支(`errResult` 之 `syscall`)無測試;③開機自動執行已提供 XML 產製與唯讀查詢,但註冊須管理員,由使用者執行,開機觸發與心跳之實機行為未驗;④「帳號不足」之計數定義於輪換(有效憑證且在清單內者)與列表、切換(槽位列數)略有差異(見 `sgud/feedback/feedback.md`);⑤`SIGINT`、`SIGTERM` 之處理於 Windows 無法測試;⑥被他方接手之監看者,進行中之那一次檢查無法中止(R9 已知限制);⑦提示所述「2.1.347 起 VS Code 改為詢問」未經本套件實測;⑧切換日誌之版本若走 `claude --version`(執行檔非 VS Code 外掛內附時),於取鎖前最多多等 5 秒(實測約 40 毫秒);⑨切換日誌不記參數不合法而於動作前拒收之呼叫,亦不記帳號不足 2 個而未呼叫 `switchClaude` 之情形(命令列與輪換另有輸出).
 - VS Code 對話中途換帳號之實測(2026-12-12,外掛 2.1.346,於對話閒置時切換):行程與 session 不變,對話紀錄接續同一檔;切換後第一個請求起,對話紀錄內每筆請求之帳號指紋即改為目標帳號;系統提示與工具不變而快取重建一次(約 24 萬 token);`oauthAccount` 未被改回.本次目標恰為該 session 之建立帳號(`session-owner`),故「This session belongs to another account」詢問框之反應不在本次涵蓋.**換到非建立帳號者,自 2.1.346 起該 session 不能接續**(2026-12-16 查證,見經驗 §三);「行程與 session 不變、接續同一檔」之結果僅適用於換回建立帳號或 2.1.345 以前.
@@ -43,7 +43,19 @@
 - **真實 Claude Code 叫醒實測**(2026-12-17,Claude Code 2.1.351、`--model haiku`、Windows ConPTY 互動 session,設定片段由 `eventHookConfig.mjs` 產出):①互動 session 閒置時 `eventSend` → hook 叫醒,Claude 於約 5 秒內讀到事件內容(以系統提醒呈現「Stop hook feedback」);②`claude -p`(繼承環境與乾淨環境各一)預排事件:hook 於數秒內離開碼 0、不取鎖、不記通知時間、不叫醒,事件仍留在收件匣供其後之接收端取得;③連續 11 輪事件皆叫醒(延遲 1.8～5 秒、無權限提示,整段約 143 秒,12 次請求、約 2.2k 輸出 token),未見連續叫醒之上限.驅動腳本含本機路徑,不入庫.
 - 已知缺口:見 R13〈已知限制〉(中樞尚未執行時發布之事件與 `_all` 廣播不代收、孤兒 hook 持鎖至逾時、VS Code 外掛內互動判定與 `eventStream` 於真實 `Monitor` 未測、回合進行中事件抵達時之行為未測、中樞在執行而 `token` 檔遺失時新行程先寫新 token 後才因埠被占用而結束〔限制 8,程式未改,待裁示〕、舊版持有者不理交接請求、專案資料夾改名視為另一專案).
 - 預建 bundle:事件函式不在 `WManageAi.mjs` 與 `dist/`(bundle 將由 165 KB 增至 772 KB 且載入失敗),`dist/` 未重建;由 `w-manage-ai/src/WManageAiEvent.mjs` 匯入.新增依賴 `w-pubsub`(79 個套件、node_modules 約增 21 MB).
+- 已知缺口(上游,晚於 1.0.16 查明,未修):中樞在用戶端剛訂閱完即停止(`stop()`)時,aedes 對保留訊息之讀取若仍在進行,行程會拋出未捕捉之 `LEVEL_DATABASE_NOT_OPEN`(中樞行程或呼叫 `startEventHub(...).stop()` 之行程因此異常結束).成因在 aedes 之訂閱處理與 `w-pubsub` 之 `WPubsubServer.clear()`,待 `w-pubsub` 修正,本套件未在本地繞道(見 `sgud/feedback/feedback.md`、經驗 §八).
+
+## 測試之跑法(晚於 1.0.16)
+
+| 事項 | 狀態 | 對應 |
+|---|---|---|
+| `npm test` 之指令 | 跨套件之限定字串,本套件不另加旗標 | `package.json` |
+| 全套輸出中途截斷、無 `N passing` 而離開碼 0(高負載下曾發生) | 成因在 `w-pubsub`／`aedes`(上節〈事件通知〉之已知缺口)與 mocha 行程池(閒置之 worker 異常結束後收尾不了結);防線由主控之跟跑工具提供(連動跟跑判失敗、安靜執行器提出警告).直接跑 `npm test` 者不能只看離開碼,須看有無 `N passing` | 經驗 §八 |
+| 起中樞之測試取埠被搶走即換埠重試 | 完成:`fx.startHub()` 未指定埠者最多試 5 個,只對「已被占用」重試;指定埠者不換埠 | `test/tools/eventFixture.mjs`、`test/unit-eventFixture.test.mjs`(3 案) |
+
+- 未處理:自行先取埠再交給子行程之案(`ensureEventHub`、命令列起中樞)仍有「取埠到綁定」之空窗(未觀測到發生).
 
 ## 驗證紀錄(Claude 多帳號,1.0.4 開發時;事件通知之驗證見上節)
 
+- 起中樞夾具換埠重取加入後(2026-12-20,晚於 1.0.16):`npm test`(限定字串)連跑 2 次皆 509 案綠、離開碼 0.
 - 最近一次驗證(2026-12-13,1.0.4 開發):全套 260 案綠;全套連跑 5 輪與 5 個新增測試檔各單跑 20 次皆 0 失敗;發布包解開目錄之全套 260 案綠(`claude` 不在 PATH,沙箱守門已掛);唯讀實機驗收已跑(列表、額度、狀態、開機監看之 XML 與讀回);R1 盤點為 0;變異檢查首輪抽樣 200(殺 157、存活 42、逾時 1),補案與逐筆處置後無未處置之存活者,另對 `acquireGuard` 全量 65(其中 4 個同步懸置者記為偵測懸置,9 個等價附證據).修前紅:新增模組於舊版不存在,其測試檔於舊版載入即失敗,舊版對現行測試為 `unit-claudeRotate` 7/27、`unit-startRotateClaude` 6/19、`unit-listClaude` 16/22 案紅,`unit-switchClaude` 15/15 不變.

@@ -179,6 +179,13 @@
 - `test/unit-eventCli.test.mjs`(34;含交接與釋放之輸出、`runHook` 之 `busy`／`handover` 回傳、擁有者紀錄寫不下):各命令列之參數錯誤表(含 `--event-root` 空字串對全部命令之拒絕)、內容邊界、發布/等候/確認/串流之子行程流程與離開碼、`eventHookConfig`(含以 shell 執行其命令、`--timeout-sec` 界線與訊息、設定片段驗證失敗為用法錯誤、`nodePath`/`scriptPath` 覆寫)、`eventWait --hook` 各狀態(非互動、互動、提醒、同對象、中樞不可連)、`eventHub --ensure`.
 - 真實 Claude Code 叫醒之證據(互動 ConPTY、`claude -p` 略過、連續 11 次)為手動實測,驅動腳本含本機路徑而不入庫;結果見 `sgud/state/state.md`〈事件通知〉.
 
+## 測試之跑法(晚於 1.0.16)
+
+| 規則 | 盤點指令 | 期望 |
+|---|---|---|
+| `package.json` 之 test script 用跨套件之限定字串,本套件不另加旗標;「輸出截斷而無 `N passing`、離開碼 0」之防線由主控之跟跑工具提供(成因在 `w-pubsub`／`aedes`,見經驗 §八) | `git grep -n -F '"test":' -- package.json` | 值逐字為 `mocha --parallel "test/*.test.mjs" --timeout 180000` |
+| 起中樞之案經 `fx.startHub()` 取埠,不自行先取埠再交給它(重起同一中樞之案例外:須沿用同一埠) | `git grep --untracked -n -E "fx2?\.startHub\(\{ port" -- 'test/unit-event*.test.mjs'`;夾具之換埠重取:`npx mocha test/unit-eventFixture.test.mjs` | 指令之命中只出現於「停止後以同一埠重起」之案(`unit-eventHub` 5 處、`unit-eventCli` 1 處);夾具 3 案全過 |
+
 ## 單一擁有者
 
 | 事項 | 擁有者 |

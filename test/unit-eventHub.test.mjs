@@ -56,8 +56,8 @@ describe('unit-eventHub', function() {
     beforeEach(async () => {
         fx = createEventFixture('hub')
         paths = getEventPaths({ eventRoot: fx.eventRoot })
-        port = await getFreePort()
-        hub = await fx.startHub({ port })
+        hub = await fx.startHub()
+        port = hub.port
     })
 
     afterEach(async () => {

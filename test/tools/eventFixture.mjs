@@ -31,8 +31,16 @@ function getFreePort() {
 }
 
 
+//PORT_TRIES, 自動取埠之中樞啟動嘗試次數上限
+let PORT_TRIES = 5
+
+//isPortInUse, startEventHub因埠被占用而失敗(另一種啟動失敗為資料庫被鎖, 其訊息不含「已被占用」)
+let isPortInUse = (err) => err?.code === 'HUB_START' && String(err.message).includes('已被占用')
+
+
 //createEventFixture, 建暫存根: <root>/home為假家目錄, 事件根為<home>/.w-manage-ai/event(與USERPROFILE指向假家目錄之命令列子行程所解析者一致)
-function createEventFixture(name) {
+//pickPort僅供測試換用取埠方式
+function createEventFixture(name, { pickPort = getFreePort } = {}) {
     fs.mkdirSync(baseDir, { recursive: true })
     let root = fs.mkdtempSync(path.join(baseDir, `${name}-`))
     let home = path.join(root, 'home')
@@ -42,11 +50,22 @@ function createEventFixture(name) {
     let children = []
 
     //startHub, 於空閒埠(或指定埠)啟動真實中樞, 事件根為夾具之事件根
+    //自動取埠者: 取得之埠於中樞監聽前可能被他方占走, 此時換埠重取(至多PORT_TRIES次); 指定埠者(重啟同一中樞)不換埠
     let startHub = async (o = {}) => {
-        let port = o.port ?? await getFreePort()
-        let hub = await startEventHub({ port, eventRoot, ...(o.opt ?? {}) })
-        hubs.push(hub)
-        return hub
+        let tries = o.port === undefined ? PORT_TRIES : 1
+        for (let i = 1; ; i++) {
+            let port = o.port ?? await pickPort()
+            try {
+                let hub = await startEventHub({ port, eventRoot, ...(o.opt ?? {}) })
+                hubs.push(hub)
+                return hub
+            }
+            catch (err) {
+                if (i >= tries || !isPortInUse(err)) {
+                    throw err
+                }
+            }
+        }
     }
 
     //cli, 以夾具之假家目錄執行根目錄之命令列腳本(子行程); env之值為undefined者自環境移除; 逾timeoutMs未結束者終止並以timedOut標記

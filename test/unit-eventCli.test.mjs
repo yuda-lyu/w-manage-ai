@@ -58,8 +58,8 @@ describe('unit-eventCli', function() {
     beforeEach(async () => {
         fx = createEventFixture('cli')
         paths = getEventPaths({ eventRoot: fx.eventRoot })
-        port = await getFreePort()
-        hub = await fx.startHub({ port })
+        hub = await fx.startHub()
+        port = hub.port
     })
 
     afterEach(async () => {
