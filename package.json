@@ -1,13 +1,13 @@
 {
   "name": "w-manage-ai",
-  "version": "1.0.19",
+  "version": "1.0.20",
   "description": "管理多個AI訂閱帳號之登入、切換與依額度自動輪換",
   "main": "dist/w-manage-ai.umd.js",
   "dependencies": {
     "w-data-csv": "^1.0.104",
     "w-dispatch-ai": "^1.0.166",
     "w-pubsub": "^1.0.114",
-    "wsemi": "^1.9.120"
+    "wsemi": "^1.9.121"
   },
   "devDependencies": {
     "w-package-tools": "^1.1.41"

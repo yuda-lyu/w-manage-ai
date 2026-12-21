@@ -23,9 +23,8 @@ let fpStop = (p) => path.join(p.slotsRoot, '_watch.stop')
 let dirGuard = (p) => path.join(p.slotsRoot, '_watch.lock')
 
 
-function sleepSync(ms) {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
-}
+//sleepSync, 同步等待毫秒(wsemi delay之同步模式; 只用於毫秒級之互斥重試, 期間阻塞事件迴圈)
+let sleepSync = (ms) => delay(ms, { useSync: true })
 
 
 let isBusyCode = (c) => ['EEXIST', 'EPERM', 'EBUSY', 'EACCES'].includes(c)
