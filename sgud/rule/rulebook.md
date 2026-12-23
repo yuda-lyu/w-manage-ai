@@ -83,7 +83,7 @@
 
 - **登錄**:`<slotsRoot>/_watch.json`(`{ pid, mode, threshold, intervalMs, startedAt, heartbeatAt, log }`,不含權杖,寫入原子);識別為 `(pid, startedAt)`;`mode` 為 `until-switched` 或 `forever`.
 - **存活**:`isPidAlive(pid)` 且心跳(`heartbeatAt`)未逾 `3 × intervalMs + 60 秒`.存活者在即**同步拋錯**(`err.watcher` 為其登錄);殘留(pid 不存在或心跳逾時)者接手;登錄存在而**無法解析即拋錯**(訊息寫明刪除之條件),不當成沒有、不取其中之 pid.
-- **互斥**:登錄之「讀-判斷-寫」以 `_watch.lock`(資料夾鎖,同步 `mkdir` 取得,臨界區內無 `await`)保護;殘留判定 10 秒、**等候上限 15 秒(大於殘留判定)**;殘留者先改名搬走再核對搬走者之修改時間即判定時所見者,不同即放回(兩方同時判定殘留時不誤收他方剛取得之鎖);`EEXIST`、`EPERM`、`EBUSY`、`EACCES` 同視為占用而重試;**殘留者搬不動**(改名一再失敗,如被防毒或索引暫時占用)時不得空轉:失敗後落到等候上限與每次 10 至 40 毫秒之稍候,逾上限即拋 `lock busy`(mutcheck 發現初版於此無上限、無稍候,見 experience).唯讀之 `getWatchClaude`、`stopWatchClaude` 之讀取不取鎖.
+- **互斥**:登錄之「讀-判斷-寫」以 `_watch.lock`(資料夾鎖,同步 `mkdir` 取得,臨界區內無 `await`)保護;殘留判定 10 秒、**等候上限 15 秒(大於殘留判定)**;殘留者先改名搬走再核對搬走者之修改時間即判定時所見者,不同即放回(兩方同時判定殘留時不誤收他方剛取得之鎖);**釋放前核對修改時間仍為取得時所記者**,不同即不刪(持有逾殘留判定而被他方接手時,不刪他方之鎖;取得時未能查得時間者照刪);`EEXIST`、`EPERM`、`EBUSY`、`EACCES` 同視為占用而重試;**殘留者搬不動**(改名一再失敗,如被防毒或索引暫時占用)時不得空轉:失敗後落到等候上限與每次 10 至 40 毫秒之稍候,逾上限即拋 `lock busy`(mutcheck 發現初版於此無上限、無稍候,見 experience).唯讀之 `getWatchClaude`、`stopWatchClaude` 之讀取不取鎖.
 - **心跳**:每次檢查前後,以及等待期間每 `min(intervalMs, 60 秒)`;更新前於鎖內核對登錄仍是自己,**被接手即停止**(reason `superseded`),且檢查開始時之心跳若發現被接手,**該次檢查不再執行**(不得於已停止後仍切換帳號);登錄被刪除時補回自己之登錄;心跳讀寫失敗(如登錄暫時讀不到)留待下次.
 - **停止**:`stopWatchClaude` 寫 `<slotsRoot>/_watch.stop`(指名目標之 `pid` 與 `startedAt`),監看者每 `stopPollMs`(預設 2 秒)檢查,**只回應指名自己者**,結束前刪除請求檔並移除登錄;呼叫端輪詢登錄是否移除,逾時(預設 30 秒)即撤回請求並回報失敗.**不殺行程**:殺在切換中途會使憑證與 `oauthAccount` 不一致.結果 `state`:`none`、`stopped`、`gone`、`timeout`.
 - **只刪自己之物**:停止時只刪除識別仍屬自己之登錄與請求檔.

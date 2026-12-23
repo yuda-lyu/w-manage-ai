@@ -965,6 +965,42 @@ describe('unit-watchClaude', function() {
             assert.strict.deepEqual(fs.readdirSync(p.slotsRoot).filter((f) => f.startsWith('_watch.lock')), [])
         })
 
+        it('guard: a guard taken over by another holder while the record was being written (held over the stale time) is not removed on release; an untouched guard is removed', function() {
+            let taken = 0
+            let newer = new Date(Date.now() + 5000)
+            let undo = patch('renameSync', (real) => (a, b) => {
+                let r = real(a, b)
+                if (String(b) === fpWatch() && taken++ === 0) {
+                    fs.rmdirSync(dirGuard())
+                    fs.mkdirSync(dirGuard())
+                    fs.utimesSync(dirGuard(), newer, newer)
+                }
+                return r
+            })
+            let id = registerWatch(p, info)
+            assert.strict.equal(taken, 1, 'the takeover happened inside the critical section')
+            assert.strict.equal(readWatchFile(p).startedAt, id.startedAt)
+            assert.ok(fs.existsSync(dirGuard()), 'the guard of the new holder is kept')
+            undo()
+            fs.rmdirSync(dirGuard())
+            assert.strict.equal(heartbeatWatch(p, id, info), true)
+            assert.ok(!fs.existsSync(dirGuard()), 'a guard that is still ours is removed')
+        })
+
+        it('guard: when the time of a guard just taken can not be read, the guard is still removed on release', function() {
+            let n = 0
+            patch('statSync', (real) => (f, ...a) => {
+                if (String(f) === dirGuard()) {
+                    n++
+                    throw errOf('EBUSY')
+                }
+                return real(f, ...a)
+            })
+            registerWatch(p, info, { guardWaitMs: 200 })
+            assert.strict.equal(n, 1, 'only the read right after taking the guard')
+            assert.ok(!fs.existsSync(dirGuard()))
+        })
+
         it('reading the registry: a read error that is not "missing" is retried 3 times with a pause (4 reads) and then thrown with a fixed message and the code', function() {
             fs.mkdirSync(p.slotsRoot, { recursive: true })
             fs.writeFileSync(fpWatch(), JSON.stringify(recOf()))

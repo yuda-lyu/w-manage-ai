@@ -30,7 +30,19 @@ let sleepSync = (ms) => delay(ms, { useSync: true })
 let isBusyCode = (c) => ['EEXIST', 'EPERM', 'EBUSY', 'EACCES'].includes(c)
 
 
+//mtimeOf, 資料夾之修改時間, 查不到(不存在或暫時被占用)回傳null
+let mtimeOf = (dir) => {
+    try {
+        return fs.statSync(dir).mtimeMs
+    }
+    catch (err) {
+        return null
+    }
+}
+
+
 //acquireGuard, 同步取得登錄互斥; 殘留(資料夾時間逾staleMs)者先改名搬走並核對搬走者即判定時之那一份, 不同即放回(兩方同時判定殘留時不誤收他方剛取得之鎖)
+//回傳取得時之資料夾修改時間(供釋放前核對), 查不到時回傳null
 function acquireGuard(dir, o) {
     let staleMs = o.guardStaleMs ?? GUARD_STALE_MS
     let waitMs = o.guardWaitMs ?? GUARD_WAIT_MS
@@ -38,7 +50,7 @@ function acquireGuard(dir, o) {
     for (;;) {
         try {
             fs.mkdirSync(dir)
-            return
+            return mtimeOf(dir)
         }
         catch (err) {
             if (!isBusyCode(err.code)) {
@@ -85,13 +97,16 @@ function acquireGuard(dir, o) {
 function withGuard(p, fn, o = {}) {
     fs.mkdirSync(p.slotsRoot, { recursive: true })
     let dir = dirGuard(p)
-    acquireGuard(dir, o)
+    let mtime = acquireGuard(dir, o)
     try {
         return fn()
     }
     finally {
         try {
-            fs.rmSync(dir, { recursive: true, force: true })
+            //持有期間逾殘留判定(如主機休眠)而被他方接手者, 鎖已是他方的, 修改時間與取得時不同即不刪; 取得時未能查得者照刪
+            if (mtime === null || mtimeOf(dir) === mtime) {
+                fs.rmSync(dir, { recursive: true, force: true })
+            }
         }
         catch (err) {
             //釋放失敗時留待殘留判定
