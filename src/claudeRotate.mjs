@@ -10,10 +10,10 @@ import getQuotaClaude from 'w-dispatch-ai/src/quota/getQuotaClaude.mjs'
 import { getClaudePaths } from './claudePaths.mjs'
 import { withDirLocks } from './dirLock.mjs'
 import { readJsonFile, writeTextAtomic, normEmail, isEmail, slotDirOf, readSlot, getCredInfo } from './claudeStore.mjs'
-import { getActiveClaude, switchClaude, readAllSlots, detectExternal } from './claudeAccounts.mjs'
+import { getActiveClaude, switchClaude, readAllSlots, canSwitchTo, detectExternal } from './claudeAccounts.mjs'
 import { isStale } from './claudeActive.mjs'
 import { getBlocked, getUntil, getUsedMax, getQuota } from './claudeQuota.mjs'
-import { isSingle, singleReason } from './claudeMulti.mjs'
+import { countUsable, isSingle, singleReason } from './claudeMulti.mjs'
 import { readSwitchLogOpt, appendSwitchNote, safeEmail } from './claudeSwitchLog.mjs'
 import { registerWatch, heartbeatWatch, unregisterWatch, readStopRequest, removeStopRequest } from './claudeWatch.mjs'
 
@@ -54,7 +54,7 @@ function parseRotateOpt(opt, fn) {
  * 切換後已開啟之Claude Code session能否接續取決於環境變數CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG(見getSessionHint); 切換之步驟記於切換日誌(見switchClaude).
  * 每次執行先偵測未經本套件之切換(見claudeActive); 槽位標記「可能過期」之候選略過(state為'stale', 不查額度).
  * 候選依清單順序自使用中帳號之下一個起算: 先取已知未達門檻者; 皆無時取額度未知者(其access token已過期, 切換後由Claude Code自行刷新, 下一輪再查); 已知達門檻者於其重置時刻前不再查.
- * 清單內(或未給emails時之全部槽位)不足2個帳號即不動作(action為'single').
+ * 清單內(或未給emails時之全部槽位)可用之帳號不足2個即不動作(action為'single'); 可用者為使用中之帳號, 及憑證完整、登入未過期且未標記可能過期之槽位.
  * 各參數皆決定是否改寫使用中之憑證, 給了而無效即reject, 不改用預設.
  *
  * @param {Object} [opt={}] 輸入設定物件, 另收getClaudePaths之configDir、globalConfigPath、slotsRoot
@@ -64,7 +64,7 @@ function parseRotateOpt(opt, fn) {
  * @param {Function} [opt.funGetQuota=getQuotaClaude] 輸入額度查詢函數, 格式同w-dispatch-ai之getQuotaClaude(email, { configDir }), 回傳Promise之{ ok, email, windows: [{ usedPercent, resetAt, scope }] }, 供測試或外部額度來源注入, 預設getQuotaClaude
  * @param {String|Boolean} [opt.switchLog] 輸入切換日誌之路徑, 給false為關閉, 見switchClaude
  * @param {String} [opt.claudeExe] 輸入claude執行檔, 只供取版本記入切換日誌, 見switchClaude
- * @returns {Promise} 回傳Promise, resolve為{ action, from, to, usedPercent, reason, candidates, warnings }, action為'keep'(未達門檻)、'switched'(已切換)、'single'(有效帳號不足2個, 不動作, reason寫明帳號數, 另帶accounts為帳號數)、'not-in-list'(使用中帳號不在清單, 不動作)、'quota-error'(查不到使用中帳號之額度, 不動作)、'exhausted'(清單內無可用帳號)、'changed'(判斷期間使用中帳號已被他方切換, 不動作)或'busy'(另一個輪換正在執行); reject為Error, 槽位缺漏時Error另帶missing為缺漏之email陣列
+ * @returns {Promise} 回傳Promise, resolve為{ action, from, to, usedPercent, reason, candidates, warnings }, action為'keep'(未達門檻)、'switched'(已切換)、'single'(可用帳號不足2個, 不動作, reason寫明可用帳號數, 另帶accounts為可用帳號數、slots為清單之帳號數, 未給emails者為全部槽位數)、'not-in-list'(使用中帳號不在清單, 不動作)、'quota-error'(查不到使用中帳號之額度, 不動作)、'exhausted'(清單內無可用帳號)、'changed'(判斷期間使用中帳號已被他方切換, 不動作)或'busy'(另一個輪換正在執行); reject為Error, 槽位缺漏時Error另帶missing為缺漏之email陣列
  */
 async function rotateClaude(opt) {
     let cfg = parseRotateOpt(opt, 'rotateClaude')
@@ -81,32 +81,48 @@ async function rotateWith(cfg) {
     //清單: 未給emails取全部有效槽位(每次重讀), 給了則槽位須先備妥, 缺者一次列出
     let emails = cfg.emails
     let slots = {}
+    let total = 0 //清單之帳號數; 未給emails者為全部槽位數(含憑證無效者, 同列表與切換)
     if (emails === null) {
         emails = []
-        for (let s of await readAllSlots(p.slotsRoot)) {
-            if (getCredInfo(s.cred).valid && isestr(s.email) && !emails.includes(s.email)) {
+        let all = await readAllSlots(p.slotsRoot)
+        total = all.length
+        for (let s of all) {
+            if (s.info.valid && isestr(s.email) && !emails.includes(s.email)) {
                 emails.push(s.email)
                 slots[s.email] = s
             }
         }
     }
-    if (isSingle(emails.length)) {
-        return { action: 'single', from: '', to: '', usedPercent: null, reason: singleReason(emails.length), candidates: [], warnings: notes, accounts: emails.length }
+    else {
+        total = emails.length
+    }
+    let single = (n) => ({ action: 'single', from: '', to: '', usedPercent: null, reason: singleReason(n, total), candidates: [], warnings: notes, accounts: n, slots: total })
+    if (cfg.emails !== null && isSingle(emails.length)) {
+        return single(emails.length) //清單本身不足2個, 不必看槽位
     }
     if (cfg.emails !== null) {
         let missing = []
         for (let e of emails) {
             let s = await readSlot(slotDirOf(p.slotsRoot, e))
-            if (!s || !getCredInfo(s.cred).valid) {
+            let info = s ? getCredInfo(s.cred) : { valid: false }
+            if (!info.valid) {
                 missing.push(e)
             }
             else {
-                slots[e] = s
+                slots[e] = { ...s, info }
             }
         }
         if (missing.length > 0) {
             throw Object.assign(new Error('accounts not found in slots, please run login first'), { missing })
         }
+    }
+
+    //可用帳號不足2個者不動作(計數同列表與切換)
+    let active = await getActiveClaude(p)
+    let now = Date.now()
+    let usable = countUsable(emails.map((e) => ({ active: e === active, switchable: canSwitchTo(slots[e], now) })))
+    if (isSingle(usable)) {
+        return single(usable)
     }
 
     //同時只容許一個輪換, 避免排程與常駐並存時重複切換

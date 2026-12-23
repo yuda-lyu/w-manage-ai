@@ -4,6 +4,7 @@ import isestr from 'wsemi/src/isestr.mjs'
 import isobj from 'wsemi/src/isobj.mjs'
 import delay from 'wsemi/src/delay.mjs'
 import fsWriteTextAtomic from 'wsemi/src/fsWriteTextAtomic.mjs'
+import genErr from 'wsemi/src/genErr.mjs'
 
 
 /**
@@ -50,13 +51,16 @@ async function readJsonFile(fp, opt = {}) {
  *
  * @param {String} fp 輸入檔案路徑
  * @param {String} text 輸入內容
+ * @param {Object} [opt={}] 輸入設定物件
+ * @param {Number} [opt.retries=10] 輸入目標被占用時之重試次數(同步等候, 第n次重試前等50*n毫秒)
  */
-function writeTextAtomic(fp, text) {
-    let r = fsWriteTextAtomic(fp, text, { retries: 10 })
+function writeTextAtomic(fp, text, { retries = 10 } = {}) {
+    let r = fsWriteTextAtomic(fp, text, { retries })
     if (r.error) {
         let msg = isestr(r.error) ? r.error : (r.error.message || 'write failed')
         //系統錯誤代碼保留於code, 供切換日誌之錯誤摘要(只取類別與代碼)
-        throw Object.assign(new Error(`can not write ${path.basename(fp)}: ${msg}`), isestr(r.error.code) ? { code: r.error.code } : {})
+        let text = `can not write ${path.basename(fp)}: ${msg}`
+        throw isestr(r.error.code) ? genErr(r.error.code, text) : new Error(text)
     }
 }
 
@@ -74,8 +78,8 @@ function getCredInfo(cred) {
         valid,
         accountUuid: valid && isestr(o.accountUuid) ? o.accountUuid : '',
         subscriptionType: valid && isestr(o.subscriptionType) ? o.subscriptionType : '',
-        expiresAt: valid && typeof o.expiresAt === 'number' ? o.expiresAt : null,
-        refreshTokenExpiresAt: valid && typeof o.refreshTokenExpiresAt === 'number' ? o.refreshTokenExpiresAt : null,
+        expiresAt: valid && Number.isFinite(o.expiresAt) ? o.expiresAt : null,
+        refreshTokenExpiresAt: valid && Number.isFinite(o.refreshTokenExpiresAt) ? o.refreshTokenExpiresAt : null,
     }
 }
 

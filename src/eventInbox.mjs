@@ -1,7 +1,10 @@
 import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
-import { DONE_KEEP_MS, TARGET_ALL, EventError, chkTarget, isEventId, isEventShape, writeFileAtomic, readJson } from './eventCommon.mjs'
+import delay from 'wsemi/src/delay.mjs'
+import isPidAlive from 'wsemi/src/isPidAlive.mjs'
+import isPlainObj from 'wsemi/src/isPlainObj.mjs'
+import { DONE_KEEP_MS, TARGET_ALL, EventError, chkTarget, isEventId, isEventShape, writeFileAtomic, readJsonState } from './eventCommon.mjs'
 import { closedBefore } from './eventOwner.mjs'
 
 
@@ -21,7 +24,14 @@ function writeInbox(paths, target, ev) {
     if (fs.existsSync(done)) {
         return 'done-already'
     }
-    if (Date.parse(ev.time) <= closedBefore(paths, target)) {
+    let closed = 0
+    try {
+        closed = closedBefore(paths, target)
+    }
+    catch (err) {
+        //釋放紀錄毀損或讀不到者照常寫入(不寫會遺失事件); 是否早於釋放於交付時(dueEvents)再核對
+    }
+    if (Date.parse(ev.time) <= closed) {
         return 'closed'
     }
     if (fs.existsSync(fp)) {
@@ -52,25 +62,30 @@ function writeInbox(paths, target, ev) {
 }
 
 
-//listInbox, 列出收件匣內之事件(依time、id排序); 略過非.json、以_或.起首之檔與無法解析者
+//listInboxIds, 列出收件匣內之事件檔(<id>.json; 略過以_或.起首之檔與寫入中之暫存檔)之id; 收件匣不存在者為空, 讀不到者拋EVENT_IO(不得當成沒有事件)
+function listInboxIds(paths, target) {
+    let names = []
+    try {
+        names = fs.readdirSync(paths.inboxDir(target))
+    }
+    catch (err) {
+        if (err.code !== 'ENOENT') {
+            throw new EventError('EVENT_IO', `對象 ${target} 之收件匣讀不到(code ${err.code})`)
+        }
+    }
+    return names.filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).filter((id) => isEventId(id))
+}
+
+
+//listInbox, 列出收件匣內之事件(依time、id排序); 單一事件檔不存在(剛被確認)、毀損或讀不到者略過該則(檔案不動, 讀不到者於下次核對時再列)
 function listInbox(paths, target) {
     chkTarget(target)
     let dir = paths.inboxDir(target)
-    let names = []
-    try {
-        names = fs.readdirSync(dir)
-    }
-    catch (err) {
-        return []
-    }
     let list = []
-    for (let name of names) {
-        if (!name.endsWith('.json') || name.startsWith('_') || name.startsWith('.')) {
-            continue
-        }
-        let ev = readJson(path.join(dir, name))
-        if (isEventShape(ev) && `${ev.id}.json` === name) {
-            list.push(ev)
+    for (let id of listInboxIds(paths, target)) {
+        let r = readJsonState(path.join(dir, `${id}.json`), (v) => isEventShape(v) && v.id === id)
+        if (r.state === 'ok') {
+            list.push(r.value)
         }
     }
     list.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
@@ -78,10 +93,13 @@ function listInbox(paths, target) {
 }
 
 
-//readNotified, 讀各事件上次通知之毫秒時間戳({ id: ms })
+//readNotified, 讀各事件上次通知之毫秒時間戳({ id: ms }); 不存在或毀損者為空(事件至多再通知一次); 讀不到者拋EVENT_IO(當成空會使全部事件重複通知, 且其後之存檔會覆寫掉原紀錄)
 function readNotified(paths, target) {
-    let o = readJson(paths.notifiedFile(target), {})
-    return o !== null && typeof o === 'object' && !Array.isArray(o) ? o : {}
+    let r = readJsonState(paths.notifiedFile(target), isPlainObj)
+    if (r.state === 'unreadable') {
+        throw new EventError('EVENT_IO', `對象 ${target} 之已通知紀錄讀不到(code ${r.code})`)
+    }
+    return r.value ?? {}
 }
 
 
@@ -91,7 +109,7 @@ function readNotified(paths, target) {
  * @param {Object} paths 輸入getEventPaths之結果
  * @param {String} target 輸入對象名
  * @param {Object} opt 輸入{ remindMs, now }; remindMs為0表示每次皆再通知
- * @returns {Array} 回傳[{ ev, reminder }]
+ * @returns {Array} 回傳[{ ev, reminder }]; 收件匣、已通知紀錄或釋放紀錄讀不到者拋EVENT_IO(無從判定何者應通知)
  */
 function dueEvents(paths, target, { remindMs, now }) {
     let notified = readNotified(paths, target)
@@ -114,9 +132,9 @@ function dueEvents(paths, target, { remindMs, now }) {
 }
 
 
-//markNotified, 記錄已通知(同時清掉收件匣已無對應事件者之記錄)
+//markNotified, 記錄已通知(同時清掉收件匣已無對應事件檔者之記錄); 既有紀錄讀不到者拋EVENT_IO而不寫
 function markNotified(paths, target, ids, now) {
-    let present = new Set(listInbox(paths, target).map((e) => e.id))
+    let present = new Set(listInboxIds(paths, target))
     let o = readNotified(paths, target)
     let next = {}
     for (let [k, v] of Object.entries(o)) {
@@ -217,24 +235,12 @@ function cleanDone(paths, { now = Date.now(), keepMs = DONE_KEEP_MS } = {}) {
 }
 
 
-//isAlive, 行程是否存活(EPERM表示存在但無權限, 視為存活)
-function isAlive(pid) {
-    if (!Number.isInteger(pid) || pid <= 0) {
-        return false
-    }
-    try {
-        process.kill(pid, 0)
-        return true
-    }
-    catch (err) {
-        return err.code === 'EPERM'
-    }
-}
-
-
 /**
  * 取得對象鎖(同一對象同時只容一個接收端): 以「排他建立之鎖檔」互斥, 內含pid與持有者識別, 持有期間定時更新鎖檔時間;
- * 持有者行程已不存在, 或鎖檔逾staleMs未更新者視為殘留, 可被後到者接手(先改名移開再核對內容, 避免誤刪他方新建之鎖)
+ * 持有者行程已不存在, 或鎖檔逾staleMs未更新者視為殘留, 可被後到者接手(先改名移開再核對, 避免誤刪他方新建之鎖)
+ *
+ * 持有期間每次更新前先讀鎖檔: 屬他人或已不存在者立即判定被接手; 讀不到或毀損者先當成一時占用, 連續達staleMs之一半仍未能確認並更新才判定
+ * (他方須待鎖檔逾staleMs未更新才能接手, 故以其半為限, 早於他方接手而判定)
  *
  * @param {Object} paths 輸入getEventPaths之結果
  * @param {String} target 輸入對象名
@@ -248,21 +254,24 @@ function acquireTargetLock(paths, target, { role = 'wait', staleMs = 30000, hear
     let owner = crypto.randomBytes(8).toString('hex')
     let body = JSON.stringify({ pid: process.pid, owner, role, startedAt: Date.now() })
 
+    //readHolder, 鎖檔現況{ st, o }; o為持有者紀錄, 讀不到或毀損(含剛建立而未寫完)者為null; 查詢不了者回null(只會再試建立, 不移開鎖檔)
     let readHolder = () => {
         try {
-            let st = fs.statSync(fp)
-            let o = null
-            try {
-                o = JSON.parse(fs.readFileSync(fp, 'utf8'))
-            }
-            catch (err) {
-                o = null
-            }
-            return { st, o }
+            return { st: fs.statSync(fp), o: readJsonState(fp, isPlainObj).value }
         }
         catch (err) {
             return null
         }
+    }
+
+    //isSameLock, 移開之檔是否即判定為殘留時所見者: 兩次皆讀得到內容者比對持有者識別, 否則比對檔案識別與修改時間(改名不改此二者)
+    let isSameLock = (h, moved) => {
+        let o2 = readJsonState(moved, isPlainObj).value
+        if (h.o !== null && o2 !== null) {
+            return o2.owner === h.o.owner
+        }
+        let st2 = fs.statSync(moved)
+        return st2.ino === h.st.ino && st2.mtimeMs === h.st.mtimeMs
     }
 
     let acquired = false
@@ -288,7 +297,7 @@ function acquireTargetLock(paths, target, { role = 'wait', staleMs = 30000, hear
             continue //剛好被釋放
         }
         let fresh = Date.now() - h.st.mtimeMs <= staleMs
-        let alive = h.o !== null ? isAlive(h.o.pid) : fresh //內容尚無法解析者(剛建立中)只依時間
+        let alive = h.o !== null ? isPidAlive(h.o.pid) : fresh //內容讀不到或毀損者(含剛建立中)只依時間
         if (alive && fresh) {
             return { busy: true, holder: h.o }
         }
@@ -300,9 +309,7 @@ function acquireTargetLock(paths, target, { role = 'wait', staleMs = 30000, hear
         catch (err) {
             continue
         }
-        let o2 = readJson(moved)
-        let same = (h.o === null && o2 === null) || (h.o !== null && o2 !== null && o2.owner === h.o.owner)
-        if (same) {
+        if (isSameLock(h, moved)) {
             fs.rmSync(moved, { force: true })
         }
         else {
@@ -319,29 +326,45 @@ function acquireTargetLock(paths, target, { role = 'wait', staleMs = 30000, hear
         return { busy: true, holder: null }
     }
 
-    let compromised = false
-    let handed = false
-    let timer = setInterval(() => {
+    //beat, 核對鎖檔仍為自己並更新其時間: 回傳'kept'(已更新)、'lost'(屬他人或已不存在)或'unsure'(讀不到、毀損或更新不了)
+    let beat = () => {
+        let r = readJsonState(fp, isPlainObj)
+        if (r.state === 'missing' || (r.state === 'ok' && r.value.owner !== owner)) {
+            return 'lost'
+        }
+        if (r.state !== 'ok') {
+            return 'unsure'
+        }
         try {
-            let o = readJson(fp)
-            if (o === null || o.owner !== owner) {
-                compromised = true
-                clearInterval(timer)
-                return
-            }
             let now = new Date()
             fs.utimesSync(fp, now, now)
-            if (onHandover !== undefined && !handed) {
-                let q = readJson(paths.handoverFile(target))
-                if (q !== null && typeof q === 'object' && q.holder === owner && isAlive(q.by)) {
-                    handed = true
-                    onHandover()
-                }
-            }
+            return 'kept'
         }
         catch (err) {
+            return err.code === 'ENOENT' ? 'lost' : 'unsure'
+        }
+    }
+
+    let compromised = false
+    let handed = false
+    let keptAt = Date.now()
+    let timer = setInterval(() => {
+        let state = beat()
+        if (state === 'kept') {
+            keptAt = Date.now()
+        }
+        if (state === 'lost' || Date.now() - keptAt >= staleMs / 2) {
             compromised = true
             clearInterval(timer)
+            return
+        }
+        if (onHandover !== undefined && !handed) {
+            //交接請求不存在、毀損或讀不到者本次不交接, 下次心跳再看
+            let q = readJsonState(paths.handoverFile(target), isPlainObj)
+            if (q.state === 'ok' && q.value.holder === owner && isPidAlive(q.value.by)) {
+                handed = true
+                onHandover()
+            }
         }
     }, heartbeatMs)
     if (timer.unref) {
@@ -357,8 +380,9 @@ function acquireTargetLock(paths, target, { role = 'wait', staleMs = 30000, hear
             }
             released = true
             clearInterval(timer)
-            let o = readJson(fp)
-            if (o !== null && o.owner === owner) {
+            //只刪確認屬自己者; 讀不到或毀損者不刪(可能已屬他人), 留待殘留判定
+            let r = readJsonState(fp, isPlainObj)
+            if (r.state === 'ok' && r.value.owner === owner) {
                 try {
                     fs.rmSync(fp, { force: true })
                 }
@@ -391,12 +415,13 @@ async function acquireTargetLockHandover(paths, target, opt = {}, { timeoutMs = 
             writeFileAtomic(fp, JSON.stringify({ holder, by: process.pid, at: Date.now() }))
             asked = holder
         }
-        await new Promise((resolve) => setTimeout(resolve, pollMs))
+        await delay(pollMs)
         lock = acquireTargetLock(paths, target, opt)
     }
     if (asked !== '') {
-        let q = readJson(fp)
-        if (q !== null && q.holder === asked && q.by === process.pid) {
+        //只刪確認屬自己之請求; 讀不到或毀損者不刪(可能為他方之請求)
+        let q = readJsonState(fp, isPlainObj)
+        if (q.state === 'ok' && q.value.holder === asked && q.value.by === process.pid) {
             try {
                 fs.rmSync(fp, { force: true })
             }
@@ -409,4 +434,4 @@ async function acquireTargetLockHandover(paths, target, opt = {}, { timeoutMs = 
 }
 
 
-export { writeInbox, listInbox, readNotified, dueEvents, markNotified, ackInbox, cleanDone, isAlive, acquireTargetLock, acquireTargetLockHandover }
+export { writeInbox, listInbox, readNotified, dueEvents, markNotified, ackInbox, cleanDone, acquireTargetLock, acquireTargetLockHandover }

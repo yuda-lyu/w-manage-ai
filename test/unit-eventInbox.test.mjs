@@ -5,11 +5,12 @@ import path from 'path'
 import { spawn, spawnSync } from 'child_process'
 import { fileURLToPath } from 'url'
 import assert from 'assert'
+import isPidAlive from 'wsemi/src/isPidAlive.mjs'
 import {
     DEFAULT_PORT, CONTENT_MAX_BYTES, DONE_KEEP_MS, EVENT_EXIT, HOOK_WAKE, EventError, getEventPaths, getEventPort, isTarget, chkTarget, isEventId, buildEvent, isEventShape,
-    writeFileAtomic, readJson, readEventToken, ensureEventToken, sanitizeLine
+    writeFileAtomic, readEventToken, ensureEventToken, sanitizeLine
 } from '../src/eventCommon.mjs'
-import { writeInbox, listInbox, readNotified, dueEvents, markNotified, ackInbox, cleanDone, isAlive, acquireTargetLock, acquireTargetLockHandover } from '../src/eventInbox.mjs'
+import { writeInbox, listInbox, readNotified, dueEvents, markNotified, ackInbox, cleanDone, acquireTargetLock, acquireTargetLockHandover } from '../src/eventInbox.mjs'
 import { releaseOwner } from '../src/eventOwner.mjs'
 import { createEventFixture, sleep, waitFor } from './tools/eventFixture.mjs'
 
@@ -340,12 +341,12 @@ describe('unit-eventInbox', function() {
                 let h = acquireTargetLock(paths, 'alpha')
                 assert.strictEqual(h.busy, true)
                 assert.strictEqual(h.holder.pid, child.pid)
-                assert.strictEqual(isAlive(child.pid), true)
+                assert.strictEqual(isPidAlive(child.pid), true)
             }
             finally {
                 child.kill()
             }
-            await waitFor(() => !isAlive(child.pid), 10000, 'child exit')
+            await waitFor(() => !isPidAlive(child.pid), 10000, 'child exit')
             //鎖檔仍在(持有者被強制結束未釋放), 但行程已不存在
             assert.strictEqual(fs.existsSync(paths.lockFile('alpha')), true)
             let l = acquireTargetLock(paths, 'alpha')
@@ -435,14 +436,6 @@ describe('unit-eventInbox', function() {
             assert.strictEqual(errCode(() => acquireTargetLock(paths, '_all')), 'EVENT_INVALID')
         })
 
-        it('isAlive: 本行程為真; 不存在之pid、非整數、0與負數為假', () => {
-            assert.strictEqual(isAlive(process.pid), true)
-            assert.strictEqual(isAlive(0), false)
-            assert.strictEqual(isAlive(-5), false)
-            assert.strictEqual(isAlive(1.5), false)
-            assert.strictEqual(isAlive('x'), false)
-            assert.strictEqual(isAlive(2147483646), false)
-        })
     })
 
     it('EventError帶code', () => {
@@ -478,7 +471,8 @@ describe('unit-eventInbox', function() {
         })
 
         it('getEventPaths: 無效之eventRoot訊息說明種類; 路徑含timers.json', () => {
-            assert.throws(() => getEventPaths({ eventRoot: '' }), /must be a non-empty string without NUL/)
+            assert.throws(() => getEventPaths({ eventRoot: '' }), /invalid opt\.eventRoot: must be a non-empty string$/)
+            assert.throws(() => getEventPaths({ eventRoot: 'a\0b' }), /invalid opt\.eventRoot: must not contain a NUL character$/)
             assert.strictEqual(path.basename(paths.timersFile), 'timers.json')
             assert.strictEqual(path.dirname(paths.timersFile), paths.root)
         })
@@ -512,19 +506,12 @@ describe('unit-eventInbox', function() {
             assert.throws(() => buildEvent({ ...base, meta: { s: 'x'.repeat(4089) } }), /4096位元組/)
         })
 
-        it('sanitizeLine: 恰達上限者原樣, 逾上限者截斷加刪節號; readJson: 不存在或無法解析者回傳預設值', () => {
+        it('sanitizeLine: 恰達上限者原樣, 逾上限者截斷加刪節號', () => {
             assert.strictEqual(sanitizeLine('x'.repeat(80)), 'x'.repeat(80))
             assert.strictEqual(sanitizeLine('x'.repeat(81)), `${'x'.repeat(80)}...`)
-            let fp = path.join(fx.root, 'r.json')
-            assert.strictEqual(readJson(fp, 'fb'), 'fb')
-            assert.strictEqual(readJson(fp), null)
-            fs.writeFileSync(fp, '{bad')
-            assert.strictEqual(readJson(fp, 'fb'), 'fb')
-            fs.writeFileSync(fp, '{"a":1}')
-            assert.deepStrictEqual(readJson(fp, 'fb'), { a: 1 })
         })
 
-        it('writeFileAtomic: 暫存名為.tmp-<pid>-<隨機8碼>且每次相異; 改名失敗時拋出原錯誤並清除暫存檔; 目的夾不存在時亦拋出', () => {
+        it('writeFileAtomic: 暫存檔與目標同夾, 名為<目標>.<pid>-<時間>-<隨機>.tmp且每次相異; 寫入失敗時拋出並清除暫存檔', () => {
             let names = []
             let origWrite = fs.writeFileSync
             stub(fs, 'writeFileSync', (p, ...rest) => {
@@ -537,24 +524,15 @@ describe('unit-eventInbox', function() {
             assert.strictEqual(fs.readFileSync(fp, 'utf8'), '2')
             assert.strictEqual(names.length, 2)
             for (let n of names) {
-                assert.match(n, new RegExp(`^\\.tmp-${process.pid}-[0-9a-f]{8}$`))
+                assert.match(n, new RegExp(`^a\\.json\\.${process.pid}-[0-9a-z]+-[0-9a-z]{1,4}\\.tmp$`))
             }
             assert.notStrictEqual(names[0], names[1])
 
-            //目的為資料夾: 改名失敗, 須拋出且不留暫存檔
+            //目的為資料夾: 須拋出且不留暫存檔
             let dirTarget = path.join(fx.root, 'dirTarget')
             fs.mkdirSync(dirTarget)
             assert.throws(() => writeFileAtomic(dirTarget, 'x'))
-            assert.deepStrictEqual(fs.readdirSync(fx.root).filter((n) => n.startsWith('.tmp-')), [])
-            //目的夾不存在: 暫存檔寫入即失敗, 拋出之為原錯誤(ENOENT)
-            let err = null
-            try {
-                writeFileAtomic(path.join(fx.root, 'none', 'x.json'), 'x')
-            }
-            catch (e) {
-                err = e
-            }
-            assert.strictEqual(err !== null && err.code, 'ENOENT')
+            assert.deepStrictEqual(fs.readdirSync(fx.root).filter((n) => n.endsWith('.tmp')), [])
         })
 
         it('ensureEventToken: 暫存名為.tmp-token-<pid>-<隨機8碼>且用畢清除; link之非EEXIST錯誤拋出且不留暫存檔', () => {

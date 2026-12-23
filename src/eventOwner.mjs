@@ -1,7 +1,8 @@
 import fs from 'fs'
 import path from 'path'
 import isestr from 'wsemi/src/isestr.mjs'
-import { EventError, writeFileAtomic, sanitizeLine } from './eventCommon.mjs'
+import isPlainObj from 'wsemi/src/isPlainObj.mjs'
+import { EventError, readJsonState, writeFileAtomic, sanitizeLine } from './eventCommon.mjs'
 
 
 //對象名之擁有者: 一個對象名只屬一個專案(以專案根辨識), 由第一次訂閱者成為擁有者, 他專案以同名訂閱即拒; 紀錄存於<事件根>/owners/<target>.json = { project, claimedAt, closedAt }
@@ -57,37 +58,21 @@ function resolveProject({ owner, cwd, env, hook = false } = {}) {
 }
 
 
-let isRecord = (o) => o !== null && typeof o === 'object' && !Array.isArray(o) &&
-    (typeof o.project === 'string' && o.project !== '' || Number.isFinite(o.closedAt))
+//isRecord, 是否為合格之擁有者紀錄: 有擁有者, 或為釋放紀錄
+let isRecord = (o) => isPlainObj(o) && (isestr(o.project) || Number.isFinite(o.closedAt))
 
 
-//readOwner, 嚴格讀取: 無紀錄回null; 讀不到或格式不符拋EventError(不得當成無主而覆寫)
-function readOwner(paths, target) {
-    let text = ''
-    try {
-        text = fs.readFileSync(paths.ownerFile(target), 'utf8')
+//readOwner, 嚴格讀取: 無紀錄回null; 毀損或讀不到者拋EventError(不得當成無主而覆寫); allowCorrupt為true(釋放對象名時)者毀損之紀錄視為無主, 讀不到者仍拋錯(可能屬他專案)
+function readOwner(paths, target, { allowCorrupt = false } = {}) {
+    let r = readJsonState(paths.ownerFile(target), isRecord)
+    if (r.state === 'unreadable') {
+        throw new EventError('EVENT_IO', `對象 ${target} 之擁有者紀錄無法讀取(code ${r.code}), 不視為無主; 排除占用或權限問題後再試`)
     }
-    catch (err) {
-        if (err.code === 'ENOENT') {
-            return null
-        }
-        throw ownerUnreadable(target)
+    if (r.state === 'corrupt' && !allowCorrupt) {
+        throw new EventError('EVENT_IO', `對象 ${target} 之擁有者紀錄無法讀取(毀損), 不視為無主; 確認後以 node eventAck.mjs --close-target ${target} 釋放`)
     }
-    let o = null
-    try {
-        o = JSON.parse(text)
-    }
-    catch (err) {
-        throw ownerUnreadable(target)
-    }
-    if (!isRecord(o)) {
-        throw ownerUnreadable(target)
-    }
-    return o
+    return r.value
 }
-
-
-let ownerUnreadable = (target) => new EventError('EVENT_IO', `對象 ${target} 之擁有者紀錄無法讀取(毀損或無權限), 不視為無主; 確認後以 node eventAck.mjs --close-target ${target} 釋放`)
 
 
 //ownedByOther, 紀錄之擁有者為他專案時回傳其專案根, 否則''(無紀錄、已釋放或同專案)
@@ -129,15 +114,10 @@ function releaseOwner(paths, target, now = Date.now()) {
 }
 
 
-//closedBefore, 對象釋放之時刻(毫秒); 無紀錄、未曾釋放或讀不到者回0
+//closedBefore, 對象釋放之時刻(毫秒); 無紀錄或未曾釋放者回0; 紀錄毀損或讀不到者拋EventError(同readOwner)
 function closedBefore(paths, target) {
-    try {
-        let o = JSON.parse(fs.readFileSync(paths.ownerFile(target), 'utf8'))
-        return o !== null && Number.isFinite(o.closedAt) ? o.closedAt : 0
-    }
-    catch (err) {
-        return 0
-    }
+    let rec = readOwner(paths, target)
+    return rec !== null && Number.isFinite(rec.closedAt) ? rec.closedAt : 0
 }
 
 

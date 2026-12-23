@@ -5,10 +5,6 @@ import isestr from 'wsemi/src/isestr.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 
 
-//isPathStr, 路徑字串: 非空且不含NUL
-let isPathStr = (v) => isestr(v) && !v.includes('\0')
-
-
 /**
  * 取得Claude Code相關路徑與本套件之帳號槽位根目錄
  *
@@ -26,10 +22,9 @@ let isPathStr = (v) => isestr(v) && !v.includes('\0')
  */
 function getClaudePaths(opt) {
     let rd = getOptReader('w-manage-ai getClaudePaths', opt)
-    let desc = 'a non-empty string without NUL'
-    let optConfigDir = rd.strict('configDir', '', isPathStr, desc)
-    let optGlobalConfigPath = rd.strict('globalConfigPath', '', isPathStr, desc)
-    let optSlotsRoot = rd.strict('slotsRoot', '', isPathStr, desc)
+    let optConfigDir = rd.strictPath('configDir', '')
+    let optGlobalConfigPath = rd.strictPath('globalConfigPath', '')
+    let optSlotsRoot = rd.strictPath('slotsRoot', '')
 
     let home = os.homedir()
     let envDir = process.env.CLAUDE_CONFIG_DIR
@@ -72,7 +67,7 @@ function getClaudePaths(opt) {
  */
 function resolveClaudeExe(opt) {
     let rd = getOptReader('w-manage-ai resolveClaudeExe', opt)
-    let claudeExe = rd.strict('claudeExe', '', isPathStr, 'a non-empty string without NUL')
+    let claudeExe = rd.strictPath('claudeExe', '')
     if (claudeExe !== '') {
         return claudeExe
     }

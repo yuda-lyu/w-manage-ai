@@ -190,6 +190,14 @@ describe('unit-cliClaude', function() {
             assert.ok(singleHelp(0).join('\n').includes('只有 0 個帳號'))
         })
 
+        it('singleHelp with more slots than usable accounts states both numbers and why the others do not count; the rest is the same', function() {
+            let t = singleHelp(1, 3)
+            assert.strict.equal(t[0], '本機目前有 3 個槽位, 其中 1 個可用, 自動輪換與切換至少需要 2 個可用帳號')
+            assert.strict.equal(t[1], '其餘槽位不可用: 憑證不完整、登入已過期或標記[可能過期], 以 node claudeLogin.mjs <email> 重新登入後即可用')
+            assert.strict.deepEqual(t.slice(2), singleHelp(1).slice(1))
+            assert.strict.deepEqual(singleHelp(1, 1), singleHelp(1))
+        })
+
         it('EXIT codes are fixed', function() {
             assert.strict.deepEqual({ ...EXIT }, { ok: 0, fail: 1, usage: 2, exhausted: 3, single: 4 })
         })
@@ -359,6 +367,19 @@ describe('unit-cliClaude', function() {
             assert.strict.equal(r.code, 4)
             assert.strict.deepEqual(r.lines, ['帳號不足, 不動作: only 1 account in the list, at least 2 required', '輪換清單(--emails)只有 1 個帳號, 至少需要 2 個; 請給至少 2 個帳號, 或省略 --emails 取全部槽位'])
             assert.strict.deepEqual(fx.calls, [])
+        })
+
+        it('enough slots but only one usable (expired login, incomplete credentials): exit 4 with both numbers, nothing queried', async function() {
+            fx.putSlot('b', { refreshTokenExpiresAt: Date.now() - 1000 })
+            fx.putSlot('c', { refreshToken: '' })
+            let r = await runRot([], tab(100, 0, 0))
+            assert.strict.equal(r.code, 4)
+            assert.strict.deepEqual(r.lines, ['帳號不足, 不動作: only 1 usable of 3 accounts in the list, at least 2 required', ...singleHelp(1, 3)])
+            let r2 = await runRot(['--emails', 'a@x.com,b@x.com'], tab(100, 0, 0))
+            assert.strict.equal(r2.code, 4)
+            assert.strict.deepEqual(r2.lines, ['帳號不足, 不動作: only 1 usable of 2 accounts in the list, at least 2 required', '輪換清單(--emails)有 2 個帳號, 其中 1 個可用, 至少需要 2 個可用帳號; 登入已過期或標記可能過期者以 node claudeLogin.mjs <email> 重新登入'])
+            assert.strict.deepEqual(fx.calls, [])
+            assert.strict.equal(fx.liveUuid(), 'uuid-a')
         })
 
         it('--log appends every printed line (with the stamp) to the file', async function() {
@@ -634,6 +655,20 @@ describe('unit-cliClaude', function() {
             assert.strict.deepEqual(r.out.slice(-singleLines(1).length), singleLines(1))
         })
 
+        it('enough slots but only one usable: lists every slot, then the help with both numbers; exit 0', async function() {
+            fx.putSlot('b', { refreshTokenExpiresAt: Date.now() - 1000 })
+            fx.putSlot('c', { refreshToken: '' })
+            let r = await runList([])
+            assert.strict.equal(r.code, 0)
+            assert.strict.deepEqual(r.out.slice(0, 3).map((s) => s.slice(2, 9)), ['a@x.com', 'b@x.com', 'c@x.com'])
+            assert.strict.deepEqual(r.out.slice(4), singleHelp(1, 3))
+            //標記可能過期者亦不可用
+            fx.putSlot('c')
+            fs.writeFileSync(path.join(p.slotsRoot, 'c@x.com', 'meta.json'), JSON.stringify({ stale: true }))
+            let r2 = await runList([])
+            assert.strict.deepEqual(r2.out.slice(-singleHelp(1, 3).length), singleHelp(1, 3))
+        })
+
         it('no slot: says so, then the help for 0 accounts', async function() {
             fs.rmSync(p.slotsRoot, { recursive: true })
             let r = await runList([])
@@ -732,15 +767,17 @@ describe('unit-cliClaude', function() {
             assert.strict.equal(r.out.at(-1), '0.02秒後全域設定之帳號: b@x.com')
         })
 
-        //觀察等待之計時器換成立即到期(只換observeMs那一支, 並於到期前執行hook), 不實等數秒
+        //觀察等待之計時器換成立即到期(只換observeMs那一支, 並於到期時先執行hook), 不實等數秒
         let observeWith = async (observeMs, shownMs, hook) => {
             let real = globalThis.setTimeout
             let seen = []
             globalThis.setTimeout = (fn, ms, ...a) => {
                 if (ms === shownMs) {
                     seen.push(ms)
-                    hook()
-                    return real(fn, 0, ...a)
+                    return real(() => {
+                        hook() //於到期時才執行: 未等待即讀取者讀不到hook所改之內容
+                        fn(...a)
+                    }, 0)
                 }
                 return real(fn, ms, ...a)
             }
@@ -780,6 +817,40 @@ describe('unit-cliClaude', function() {
                 })
             })()
             assert.strict.equal(r2.out.at(-1), '7.777秒後全域設定之帳號: a@x.com(已被改回, 請回報)')
+        })
+
+        it('the global config can not be read or parsed during the observation: only a note, the switch is still reported as done (exit 0)', async function() {
+            let cases = [
+                [() => fs.writeFileSync(p.globalConfigPath, '{"oauthAccount":'), 'invalid json'],
+                [() => fs.rmSync(p.globalConfigPath), 'ENOENT'],
+                [() => {
+                    fs.rmSync(p.globalConfigPath)
+                    fs.mkdirSync(p.globalConfigPath)
+                }, 'EISDIR'],
+            ]
+            for (let [hook, why] of cases) {
+                let r = await observeWith(7777, 7777, hook)
+                assert.strict.equal(r.code, 0, why)
+                assert.strict.deepEqual(r.errs, [], why)
+                assert.strict.equal(r.out[0], '已切換: a@x.com -> b@x.com', why)
+                assert.strict.equal(r.out.at(-1), `注意: 7.777秒後讀不到全域設定(${why}), 未能確認帳號是否被改回; 切換已完成`)
+                assert.strict.equal(fx.liveUuid(), 'uuid-b')
+                fs.rmSync(p.globalConfigPath, { recursive: true, force: true })
+                fx.resetLive('a')
+            }
+            //內容為null等而無帳號資訊者視為無
+            let r = await observeWith(7777, 7777, () => fs.writeFileSync(p.globalConfigPath, 'null'))
+            assert.strict.equal(r.out.at(-1), '7.777秒後全域設定之帳號: (無)(已被改回, 請回報)')
+        })
+
+        it('enough slots but only one usable: help with both numbers and exit 4, nothing switched', async function() {
+            fx.putSlot('b', { refreshTokenExpiresAt: Date.now() - 1000 })
+            fx.putSlot('c', { refreshToken: '' })
+            let r = await runSw(['b@x.com'])
+            assert.strict.equal(r.code, 4)
+            assert.strict.deepEqual(r.out, singleHelp(1, 3))
+            assert.strict.deepEqual(r.errs, [])
+            assert.strict.equal(fx.liveUuid(), 'uuid-a')
         })
 
         it('switching to the active account: exit 0, already', async function() {

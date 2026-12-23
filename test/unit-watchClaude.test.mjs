@@ -163,6 +163,17 @@ describe('unit-watchClaude', function() {
             }
         })
 
+        it('the numbers of a record: a pid and an interval of 1 are valid; 0, negative, missing and non-numeric ones are not', async function() {
+            writeRec({ pid: 1 })
+            await getWatchClaude(fx.opt) //可解析(是否存活另計), 不拋錯即合格
+            writeRec({ intervalMs: 1 })
+            assert.strict.equal((await getWatchClaude(fx.opt)).intervalMs, 1)
+            for (let o of [{ pid: -5 }, { pid: 1.5 }, { pid: '5' }, { intervalMs: 0 }, { intervalMs: -1 }, { intervalMs: null }, { intervalMs: '60000' }, { threshold: null }, { threshold: '99' }, { startedAt: 'no' }, { log: 5 }]) {
+                writeRec(o)
+                await assert.rejects(getWatchClaude(fx.opt), { message: 'can not parse _watch.json, delete it if no watcher is running' }, JSON.stringify(o))
+            }
+        })
+
         it('a registry written with a BOM is read', async function() {
             fs.mkdirSync(p.slotsRoot, { recursive: true })
             fs.writeFileSync(fpWatch(), `\u{FEFF}${JSON.stringify(recOf())}`)

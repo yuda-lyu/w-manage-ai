@@ -2,16 +2,23 @@
 let MIN_ACCOUNTS = 2
 
 
+//countUsable, 可供輪換與切換之帳號數(帳號不足之判定一律依此計數): 使用中者(其憑證完整), 及憑證完整、登入未過期且未標記可能過期之槽位; rows為[{ active, switchable }]
+function countUsable(rows) {
+    return rows.filter((r) => r.active || r.switchable).length
+}
+
+
 //isSingle, 帳號數是否不足以輪換
 function isSingle(n) {
     return !(Number.isInteger(n) && n >= MIN_ACCOUNTS)
 }
 
 
-//singleReason, 帳號數不足之說明(固定詞彙, 不含email)
-function singleReason(n) {
-    return `only ${n} account${n === 1 ? '' : 's'} in the list, at least ${MIN_ACCOUNTS} required`
+//singleReason, 帳號數不足之說明(固定詞彙, 不含email); n為可用帳號數, total為清單之帳號數, 兩者不同時一併寫明
+function singleReason(n, total = n) {
+    let s = total === n ? `${n} account${n === 1 ? '' : 's'}` : `${n} usable of ${total} accounts`
+    return `only ${s} in the list, at least ${MIN_ACCOUNTS} required`
 }
 
 
-export { MIN_ACCOUNTS, isSingle, singleReason }
+export { MIN_ACCOUNTS, countUsable, isSingle, singleReason }

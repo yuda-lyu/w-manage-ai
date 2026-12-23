@@ -6,7 +6,7 @@ import isobj from 'wsemi/src/isobj.mjs'
 function getBlocked(q, threshold, includeScoped) {
     let ws = Array.isArray(q.windows) ? q.windows : []
     return ws.filter((w) => {
-        if (!isobj(w) || typeof w.usedPercent !== 'number') {
+        if (!isobj(w) || !Number.isFinite(w.usedPercent)) {
             return false
         }
         if (!includeScoped && isestr(w.scope)) {
@@ -24,10 +24,10 @@ function getUntil(blocked) {
 }
 
 
-//getUsedMax, 納入判斷之視窗中最高之使用百分比, 無視窗回傳null(代表額度未知)
+//getUsedMax, 納入判斷之視窗中最高之使用百分比(非有限數字者不計, 如NaN、Infinity), 無視窗回傳null(代表額度未知)
 function getUsedMax(q, includeScoped) {
     let ws = Array.isArray(q.windows) ? q.windows : []
-    let vs = ws.filter((w) => isobj(w) && typeof w.usedPercent === 'number' && (includeScoped || !isestr(w.scope))).map((w) => w.usedPercent)
+    let vs = ws.filter((w) => isobj(w) && Number.isFinite(w.usedPercent) && (includeScoped || !isestr(w.scope))).map((w) => w.usedPercent)
     return vs.length > 0 ? Math.max(...vs) : null
 }
 
@@ -55,7 +55,7 @@ function pickWindows(q) {
     let ws = Array.isArray(q.windows) ? q.windows : []
     return ws.filter((w) => isobj(w)).map((w) => ({
         label: isestr(w.label) ? w.label : '',
-        usedPercent: typeof w.usedPercent === 'number' ? w.usedPercent : null,
+        usedPercent: Number.isFinite(w.usedPercent) ? w.usedPercent : null,
         resetAt: isestr(w.resetAt) ? w.resetAt : '',
         scope: isestr(w.scope) ? w.scope : '',
     }))

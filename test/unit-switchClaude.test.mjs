@@ -202,8 +202,8 @@ describe('unit-switchClaude', function() {
             await assert.rejects(switchClaude('b@x.com', badOpt), /^Error: invalid opt: must be a readable object$/)
         }
         for (let k of ['configDir', 'globalConfigPath', 'slotsRoot']) {
-            for (let v of ['', 1, 'C:/x\u0000y']) {
-                await assert.rejects(switchClaude('b@x.com', { ...o, [k]: v }), (err) => err.message === `invalid opt.${k}: must be a non-empty string without NUL`, `${k}=${v}`)
+            for (let [v, why] of [['', 'must be a non-empty string'], [1, 'must be a non-empty string'], ['C:/x\u0000y', 'must not contain a NUL character']]) {
+                await assert.rejects(switchClaude('b@x.com', { ...o, [k]: v }), (err) => err.message === `invalid opt.${k}: ${why}`, `${k}=${v}`)
             }
         }
         await assert.rejects(switchClaude('b@x.com', { ...o, expectFrom: 'secret-value' }), (err) => err.message === 'invalid opt.expectFrom: must be an email address')

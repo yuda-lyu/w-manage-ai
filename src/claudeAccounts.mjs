@@ -5,6 +5,7 @@ import isestr from 'wsemi/src/isestr.mjs'
 import isobj from 'wsemi/src/isobj.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
+import genErr from 'wsemi/src/genErr.mjs'
 import fsDeleteFolder from 'wsemi/src/fsDeleteFolder.mjs'
 import getQuotaClaude from 'w-dispatch-ai/src/quota/getQuotaClaude.mjs'
 import { getClaudePaths, resolveClaudeExe } from './claudePaths.mjs'
@@ -21,6 +22,18 @@ function runInherit(exe, args, env) {
         cp.on('error', (err) => resolve({ code: null, error: err }))
         cp.on('exit', (code) => resolve({ code, error: null }))
     })
+}
+
+
+//LOGIN_ENV_DROP, 登入之子行程不得帶入之環境變數(帶入者登入流程會改用其憑證); CLAUDE_CONFIG_DIR另指定為暫存資料夾
+let LOGIN_ENV_DROP = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CONFIG_DIR']
+
+
+//getLoginEnv, 登入子行程之環境變數; Windows之環境變數名不分大小寫, 故Anthropic_Api_Key等寫法亦清除
+function getLoginEnv(env, staging, platform = process.platform) {
+    let fold = (k) => (platform === 'win32' ? k.toUpperCase() : k)
+    let kept = Object.entries(env).filter(([k]) => !LOGIN_ENV_DROP.includes(fold(k)))
+    return { ...Object.fromEntries(kept), CLAUDE_CONFIG_DIR: staging }
 }
 
 
@@ -49,10 +62,7 @@ async function loginClaude(opt) {
     if (preEmail !== '') {
         args.push('--email', preEmail.trim())
     }
-    let env = { ...process.env, CLAUDE_CONFIG_DIR: staging }
-    delete env.ANTHROPIC_API_KEY
-    delete env.ANTHROPIC_AUTH_TOKEN
-    delete env.CLAUDE_CODE_OAUTH_TOKEN
+    let env = getLoginEnv(process.env, staging)
 
     //登入前記下使用中之帳號, 登入後比對(登入應只寫入暫存資料夾, 若使用中之帳號被改動即警告)
     let livePaths = getClaudePaths({})
@@ -194,6 +204,13 @@ function backupGlobalConfig(slotsRoot, text) {
 }
 
 
+//canSwitchTo, 槽位(readAllSlots之元素)是否可切換過去: 憑證完整、登入未過期且未標記可能過期
+function canSwitchTo(s, now) {
+    let loginOk = !s.info.refreshTokenExpiresAt || s.info.refreshTokenExpiresAt > now
+    return s.info.valid && loginOk && !isStale(s)
+}
+
+
 function sameAccount(info, oauthAccount, slot) {
     if (info.accountUuid && slot.info.accountUuid) {
         return info.accountUuid === slot.info.accountUuid
@@ -229,14 +246,14 @@ async function listClaude(opt) {
     let now = Date.now()
     let rows = slots.map((s) => {
         let active = liveInfo ? sameAccount(liveInfo, live.oauthAccount, s) : false
-        let loginOk = !s.info.refreshTokenExpiresAt || s.info.refreshTokenExpiresAt > now
+        let info = active ? liveInfo : s.info //使用中者之效期取自使用中之憑證(Claude Code刷新後槽位副本仍為舊者)
         return {
             email: s.email,
             active,
-            switchable: !active && s.info.valid && loginOk && !isStale(s),
+            switchable: !active && canSwitchTo(s, now),
             subscriptionType: s.info.subscriptionType,
-            accessTokenExpiresInMin: s.info.expiresAt ? Math.round((s.info.expiresAt - now) / 60000) : null,
-            refreshTokenExpiresInDays: s.info.refreshTokenExpiresAt ? Math.round((s.info.refreshTokenExpiresAt - now) / 864000) / 100 : null,
+            accessTokenExpiresInMin: info.expiresAt ? Math.round((info.expiresAt - now) / 60000) : null,
+            refreshTokenExpiresInDays: info.refreshTokenExpiresAt ? Math.round((info.refreshTokenExpiresAt - now) / 864000) / 100 : null,
             source: s.meta.source || '',
             savedAt: s.meta.savedAt || '',
             ...(isStale(s) ? { stale: true } : {}),
@@ -251,7 +268,7 @@ async function listClaude(opt) {
                 row.quotaState = 'error'
                 continue
             }
-            let expiresAt = row.active && liveInfo ? liveInfo.expiresAt : s.info.expiresAt
+            let expiresAt = row.active ? liveInfo.expiresAt : s.info.expiresAt
             if (!(expiresAt && expiresAt > now + 60000)) {
                 row.quota = null
                 row.quotaState = 'expired'
@@ -375,7 +392,7 @@ async function switchClaude(email, opt) {
             //目標槽位可能過期者拒絕(目標即使用中帳號者除外: 步驟1寫回其最新憑證)
             if (isStale(target) && !(live.cred && sameAccount(getCredInfo(live.cred.json), live.oauthAccount, { email: target.email, info: tInfo }))) {
                 refused = '目標槽位可能過期'
-                throw Object.assign(new Error('target slot may be stale (that account was switched away outside this package, its saved token may no longer work): sign it in again with claudeLogin, or run claudeCapture while that account is active'), { code: 'SLOT_STALE' })
+                throw genErr('SLOT_STALE', 'target slot may be stale (that account was switched away outside this package, its saved token may no longer work): sign it in again with claudeLogin, or run claudeCapture while that account is active')
             }
 
             //1.使用中之帳號寫回其槽位
@@ -471,4 +488,4 @@ async function switchClaude(email, opt) {
 }
 
 
-export { loginClaude, captureClaude, listClaude, getActiveClaude, switchClaude, readAllSlots, detectExternal }
+export { getLoginEnv, loginClaude, captureClaude, listClaude, getActiveClaude, switchClaude, readAllSlots, canSwitchTo, detectExternal }

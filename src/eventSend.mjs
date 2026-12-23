@@ -1,11 +1,13 @@
 import WPubsubClient from 'w-pubsub/src/WPubsubClient.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
-import { HOST, TOPIC_PREFIX, TOPIC_TIMER, EventError, getEventPaths, getEventPort, readEventToken, buildEvent } from './eventCommon.mjs'
-import { withTimeout, clearBounded, isConnRefused, isAuthRefused, hubDownError } from './eventClient.mjs'
+import isday from 'wsemi/src/isday.mjs'
+import isenum from 'wsemi/src/isenum.mjs'
+import { HOST, TOPIC_PREFIX, TOPIC_TIMER, MAX_MINUTES, EventError, getEventPaths, getEventPort, isDateMs, buildEvent } from './eventCommon.mjs'
+import { withTimeout, clearBounded, isConnRefused, isAuthRefused, hubDownError, needToken } from './eventClient.mjs'
 
 
-//toDueMs, 排程時間(ISO字串、Date或毫秒)轉毫秒; 無法解析者拋EVENT_INVALID
+//toDueMs, 排程時間(ISO字串、Date或毫秒)轉毫秒; 無法解析、日期不存在(如2月30日, Date.parse會順延至3月)或超出Date可表示之範圍者拋EVENT_INVALID
 function toDueMs(at) {
     let t = null
     if (typeof at === 'number') {
@@ -14,10 +16,10 @@ function toDueMs(at) {
     else if (at instanceof Date) {
         t = at.getTime()
     }
-    else if (typeof at === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(at)) {
+    else if (typeof at === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(at) && isday(at.slice(0, 10))) {
         t = Date.parse(at)
     }
-    if (!Number.isFinite(t)) {
+    if (!isDateMs(t)) {
         throw new EventError('EVENT_INVALID', 'at須為ISO 8601時間(如2026-12-17T10:00:00+08:00)、Date或毫秒時間戳')
     }
     return t
@@ -55,18 +57,15 @@ async function eventSend(msg, opt = {}) {
         dueAt = toDueMs(at)
     }
     else if (afterMin !== undefined) {
-        if (typeof afterMin !== 'number' || !Number.isFinite(afterMin) || afterMin <= 0 || afterMin > 525600) {
-            throw new EventError('EVENT_INVALID', 'afterMin須為大於0且不超過525600(一年)之數字(分鐘)')
+        if (!isenum(afterMin, { gt: 0, max: MAX_MINUTES })) {
+            throw new EventError('EVENT_INVALID', `afterMin須為大於0且不超過${MAX_MINUTES}(一年)之數字(分鐘)`)
         }
-        dueAt = now() + Math.round(afterMin * 60000)
+        dueAt = now() + Math.round(Number(afterMin) * 60000)
     }
     let timed = dueAt > now()
     let ev = buildEvent(msg)
 
-    let token = readEventToken(paths)
-    if (token === '') {
-        throw hubDownError('(此事件根目錄尚未啟動過中樞)')
-    }
+    let token = needToken(paths)
 
     let wpc = new WPubsubClient({ url: `mqtt://${HOST}`, port, token, timeReconnect: 500 })
     let failNow = null

@@ -1,5 +1,8 @@
 import path from 'path'
 import isestr from 'wsemi/src/isestr.mjs'
+import isenum from 'wsemi/src/isenum.mjs'
+import iseint from 'wsemi/src/iseint.mjs'
+import chkPath from 'wsemi/src/chkPath.mjs'
 import execProcess from 'wsemi/src/execProcess.mjs'
 import WDataCsv from 'w-data-csv/src/WDataCsv.mjs'
 
@@ -13,7 +16,7 @@ function escXml(s) {
 }
 
 
-let isPlainPath = (v) => isestr(v) && !v.includes('\0') && !v.includes('"')
+let isPlainPath = (v) => chkPath(v, 'path') === '' && !v.includes('"')
 
 
 /**
@@ -41,13 +44,13 @@ function buildWatchTaskXml(o) {
     if (!isestr(o.sid) || !/^S-1-\d+(?:-\d+)+$/.test(o.sid)) {
         throw new Error('invalid sid: must be a Windows SID')
     }
-    if (typeof o.threshold !== 'number' || !(o.threshold > 0 && o.threshold <= 100)) {
+    if (!isenum(o.threshold, { gt: 0, max: 100 })) {
         throw new Error('invalid threshold: must be a number greater than 0 and at most 100')
     }
-    if (!Number.isInteger(o.intervalMin) || o.intervalMin < 1 || o.intervalMin > 1440) {
+    if (!iseint(o.intervalMin, { min: 1, max: 1440 })) {
         throw new Error('invalid intervalMin: must be an integer from 1 to 1440')
     }
-    let args = `"${o.scriptPath}" --interval ${o.intervalMin} --threshold ${o.threshold} --log "${o.logPath}"`
+    let args = `"${o.scriptPath}" --interval ${Number(o.intervalMin)} --threshold ${Number(o.threshold)} --log "${o.logPath}"`
     let lines = [
         '<?xml version="1.0" encoding="UTF-16"?>',
         '<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',

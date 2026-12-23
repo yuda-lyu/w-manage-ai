@@ -103,8 +103,8 @@ function withGuard(p, fn, o = {}) {
 //parseRecord, 登錄須為完整之物件, 否則視為無法解析
 function parseRecord(text) {
     let o = JSON.parse(text.replace(/^\u{FEFF}/u, ''))
-    let ok = isobj(o) && Number.isInteger(o.pid) && o.pid > 0 && MODES.includes(o.mode) && typeof o.threshold === 'number' &&
-        typeof o.intervalMs === 'number' && o.intervalMs > 0 && Number.isFinite(Date.parse(o.startedAt)) && Number.isFinite(Date.parse(o.heartbeatAt)) && typeof o.log === 'string'
+    let ok = isobj(o) && Number.isInteger(o.pid) && o.pid > 0 && MODES.includes(o.mode) && Number.isFinite(o.threshold) &&
+        Number.isFinite(o.intervalMs) && o.intervalMs > 0 && Number.isFinite(Date.parse(o.startedAt)) && Number.isFinite(Date.parse(o.heartbeatAt)) && typeof o.log === 'string'
     if (!ok) {
         throw new Error('invalid record')
     }

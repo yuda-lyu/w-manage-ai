@@ -3,9 +3,12 @@ import isestr from 'wsemi/src/isestr.mjs'
 import execCli from 'wsemi/src/execCli.mjs'
 import getDiagBriefErr from 'wsemi/src/getDiagBriefErr.mjs'
 import fsIsFile from 'wsemi/src/fsIsFile.mjs'
+import chkPath from 'wsemi/src/chkPath.mjs'
+import pmTimeout from 'wsemi/src/pmTimeout.mjs'
+import strTruncate from 'wsemi/src/strTruncate.mjs'
 import { resolveClaudeExe } from './claudePaths.mjs'
 import { isEmail } from './claudeStore.mjs'
-import { appendLog, fmtTime } from './cliCommon.mjs'
+import { appendLog, fmtTime, maskCtl } from './cliCommon.mjs'
 
 
 //切換步驟日誌(R11)與切換後之提示(R12)之單一擁有者; 切換步驟之寫入點只在switchClaude, 另外部切換之偵測結果以appendSwitchNote寫同一日誌
@@ -20,8 +23,8 @@ function getSessionHint(env = process.env) {
     let v = env === null || typeof env !== 'object' ? undefined : env[DIALOG_ENV]
     let seen = '(未設)'
     if (v !== undefined && v !== null) {
-        let t = String(v).replace(/\p{Cc}+/gu, ' ')
-        seen = t === '' ? '(空字串)' : (t.length > 32 ? `${t.slice(0, 32)}...` : t)
+        let t = maskCtl(v)
+        seen = t === '' ? '(空字串)' : strTruncate(t, 32, { byCodePoint: true })
     }
     return `提示: 環境變數${DIALOG_ENV}=1生效者, 已開啟之Claude Code session於新帳號接續; 未生效者, 命令列互動session停在帳號選單(Exit／Change login／Copy／Continue and don't ask again), claude -p以--resume/--continue續接他帳號開始之session須加--allow-account-switch. 本行程所見 ${DIALOG_ENV}=${seen}`
 }
@@ -44,7 +47,7 @@ let TRIGGERS = { 'manual': '手動', 'rotate-once': '輪換(單次)', 'rotate-wa
 
 
 //isSwitchLogOpt, opt.switchLog之合格值: 路徑字串(非空、不含NUL)或false
-let isSwitchLogOpt = (v) => v === false || (isestr(v) && !v.includes('\0'))
+let isSwitchLogOpt = (v) => v === false || chkPath(v, 'switchLog') === ''
 
 
 //safeEmail, 可寫入日誌之帳號字樣: 合格email取小寫; 空值為'(無)'; 其餘為'?', 不讓槽位或全域設定內之任意字串進日誌
@@ -60,7 +63,7 @@ function safeEmail(v) {
 function errBrief(err) {
     let brief = getDiagBriefErr(err, { format: 'text' })
     let msg = err !== null && typeof err === 'object' && isestr(err.message) ? err.message : ''
-    let lock = /^(?:lock busy: |can not (?:create|stat) lock )[^\r\n]*$/.test(msg) ? ` ${msg}` : ''
+    let lock = /^(?:lock busy: |can not (?:create|stat|remove stale) lock )[^\r\n]*$/.test(msg) ? ` ${msg}` : ''
     return `${brief}${lock}`
 }
 
@@ -76,7 +79,6 @@ function errBrief(err) {
  * @returns {Promise} 回傳Promise, resolve為版本字串(如'2.1.347')或'', 不reject
  */
 async function getClaudeVersion(claudeExe, { timeoutMs = VERSION_TIMEOUT_MS } = {}) {
-    let timer = null
     try {
         //undefined、null由resolveClaudeExe視為未給; 給了而無效由它拋錯, 此處記為取不到
         let exe = resolveClaudeExe({ claudeExe })
@@ -85,18 +87,12 @@ async function getClaudeVersion(claudeExe, { timeoutMs = VERSION_TIMEOUT_MS } = 
         if (m) {
             return fsIsFile(exe, { followLink: true }) ? m[1] : ''
         }
-        let cap = new Promise((resolve) => {
-            timer = setTimeout(resolve, timeoutMs)
-        })
-        let r = await Promise.race([execCli(exe, ['--version'], { timeoutMs, exitGraceMs: VERSION_EXIT_GRACE_MS }), cap])
+        let r = await pmTimeout(execCli(exe, ['--version'], { timeoutMs, exitGraceMs: VERSION_EXIT_GRACE_MS }), timeoutMs) //逾時者拋錯, 記為取不到
         let v = r && r.ok ? /\d+\.\d+\.\d+/.exec(r.stdout) : null
         return v ? v[0] : ''
     }
     catch (err) {
         return ''
-    }
-    finally {
-        clearTimeout(timer)
     }
 }
 
@@ -104,7 +100,7 @@ async function getClaudeVersion(claudeExe, { timeoutMs = VERSION_TIMEOUT_MS } = 
 //readSwitchLogOpt, 讀日誌相關之opt(rd為呼叫端之getOptReader, 每鍵只讀一次); 回傳之鍵可原樣轉傳switchClaude
 function readSwitchLogOpt(rd) {
     let switchLog = rd('switchLog', undefined, isSwitchLogOpt, 'a path string or false')
-    let trigger = rd('trigger', 'library', (v) => typeof v === 'string' && Object.hasOwn(TRIGGERS, v), 'a trigger name', `'library'`)
+    let trigger = rd.enum('trigger', 'library', Object.keys(TRIGGERS), 'a trigger name')
     //claudeExe只供取版本, 原樣保留(無效值由getClaudeVersion記為取不到, 不改用預設執行檔)
     let claudeExe = rd.read('claudeExe')
     return { switchLog, trigger, claudeExe }

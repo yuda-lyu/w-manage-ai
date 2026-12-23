@@ -133,10 +133,15 @@ describe('unit-eventHook', function() {
                 assert.ok(r.timeoutMin * 60 < sec, String(sec))
             }
             //60秒(等候1分鐘即與hook之timeout相等)及以下、逾上限、非整數、非數字皆拒絕
-            for (let bad of [119, 90, 60, 59, 86401, 0, -60, 3600.5, '3600', NaN, Infinity, null]) {
+            for (let bad of [119, 90, 60, 59, 86401, 0, -60, 3600.5, 'x3600', '', '3600.5', true, NaN, Infinity, null]) {
                 assert.strictEqual(errCode(() => getEventHookConfig({ target: 'alpha', timeoutSec: bad })), 'EVENT_INVALID', String(bad))
             }
             assert.strictEqual(errMsg(() => getEventHookConfig({ target: 'alpha', timeoutSec: 119 })), 'timeoutSec須為120至86400之整數')
+            //數字字串同數字(設定片段內為數值)
+            let s = getEventHookConfig({ target: 'alpha', timeoutSec: '180', remindMin: '1e1', port: ' 9001 ', nodePath, scriptPath })
+            assert.strictEqual(s.settings.hooks.Stop[0].hooks[0].timeout, 180)
+            assert.strictEqual(s.timeoutMin, 2)
+            assert.ok(s.command.endsWith('--timeout-min 2 --remind-min 10 --port 9001'), s.command)
         })
 
         it('remindMin: 0至525600之有限數字(0為每次再提醒, 僅供測試); 負數、逾上限、非數字、NaN、無限大拒絕', () => {
@@ -144,7 +149,7 @@ describe('unit-eventHook', function() {
                 let r = getEventHookConfig({ target: 'alpha', remindMin: ok, nodePath, scriptPath })
                 assert.ok(r.command.endsWith(`--remind-min ${ok}`), String(ok))
             }
-            for (let bad of [-1, -0.1, 525601, 1e9, NaN, Infinity, -Infinity, '30', null, true]) {
+            for (let bad of [-1, -0.1, 525601, 1e9, NaN, Infinity, -Infinity, 'x30', '', null, true]) {
                 assert.strictEqual(errCode(() => getEventHookConfig({ target: 'alpha', remindMin: bad })), 'EVENT_INVALID', String(bad))
             }
             assert.strictEqual(errMsg(() => getEventHookConfig({ target: 'alpha', remindMin: -1 })), 'remindMin須為0至525600之數字')
@@ -154,7 +159,7 @@ describe('unit-eventHook', function() {
             for (let ok of [1, 8717, 65535]) {
                 assert.ok(getEventHookConfig({ target: 'alpha', port: ok, nodePath, scriptPath }).command.endsWith(`--port ${ok}`), String(ok))
             }
-            for (let bad of [0, 65536, -1, 8717.5, '8717', NaN, Infinity, null]) {
+            for (let bad of [0, 65536, -1, 8717.5, 'x8717', '', '0', NaN, Infinity, null]) {
                 assert.strictEqual(errCode(() => getEventHookConfig({ target: 'alpha', port: bad })), 'EVENT_INVALID', `port ${String(bad)}`)
             }
             assert.strictEqual(errMsg(() => getEventHookConfig({ target: 'alpha', port: 0 })), 'port須為1至65535之整數')

@@ -3,13 +3,57 @@ import path from 'path'
 import delay from 'wsemi/src/delay.mjs'
 
 
+//QUICK_RETRIES, 鎖剛被釋放或殘留已移除時, 不等候即重試之次數上限(整次取鎖合計); 用完者照被占用計次並等候(鎖之路徑為失效連結時, 建立恆為已存在而查詢恆為不存在)
+let QUICK_RETRIES = 3
+
+
+//statLock, 查詢鎖資料夾, 不存在回傳null
+function statLock(dir) {
+    try {
+        return fs.statSync(dir)
+    }
+    catch (err) {
+        if (err.code === 'ENOENT') {
+            return null
+        }
+        throw new Error(`can not stat lock ${path.basename(dir)} (code ${err.code})`)
+    }
+}
+
+
+//checkHeld, 鎖已存在時之處置: 回傳'gone'(他方剛釋放, 或殘留已移除)、'held'(他方持有中)或'stuck'(殘留而移除失敗, code為錯誤碼)
+function checkHeld(dir, staleMs) {
+    let st = statLock(dir)
+    if (st !== null && Date.now() - st.mtimeMs <= staleMs) {
+        return { state: 'held' }
+    }
+    //殘留: 移除前再確認一次仍為同一份殘留(時間未被更新)
+    let st2 = st === null ? null : statLock(dir)
+    if (st2 === null) {
+        return { state: 'gone' }
+    }
+    if (st2.mtimeMs !== st.mtimeMs) {
+        return { state: 'held' }
+    }
+    try {
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 0, retryDelay: 0 }) //重試由取鎖之迴圈以非阻塞等候進行, 不用rmSync內層之同步等候
+        return { state: 'gone' }
+    }
+    catch (err) {
+        return { state: 'stuck', code: err.code }
+    }
+}
+
+
 /**
  * 取得資料夾鎖(與proper-lockfile相容: 建資料夾成功即取得, 持有期間定時更新資料夾時間, 逾staleMs未更新者視為殘留)
+ *
+ * 被占用、殘留鎖移除失敗皆計入重試次數並於每次重試前非阻塞等候; 次數用盡時前者reject為'lock busy: <鎖名>', 後者為'can not remove stale lock <鎖名> (code <錯誤碼>)'
  *
  * @param {String} dir 輸入鎖資料夾路徑
  * @param {Object} [opt={}] 輸入設定物件
  * @param {Number} [opt.staleMs=10000] 輸入殘留判定毫秒數
- * @param {Number} [opt.retries=10] 輸入被占用時之重試次數
+ * @param {Number} [opt.retries=10] 輸入被占用或殘留鎖移除失敗時之重試次數
  * @param {Number} [opt.minWaitMs=1000] 輸入重試前最短等待毫秒數
  * @param {Number} [opt.maxWaitMs=2000] 輸入重試前最長等待毫秒數
  * @param {Number} [opt.updateMs=5000] 輸入持有期間更新資料夾時間之間隔毫秒數
@@ -22,7 +66,9 @@ async function acquireDirLock(dir, opt = {}) {
     let maxWaitMs = opt.maxWaitMs ?? 2000
     let updateMs = opt.updateMs ?? 5000
 
-    for (let attempt = 0; ; attempt++) {
+    let quick = 0
+    let attempt = 0
+    for (;;) {
         try {
             fs.mkdirSync(dir) //非遞迴, 已存在即拋EEXIST, 此即互斥
             break
@@ -33,34 +79,15 @@ async function acquireDirLock(dir, opt = {}) {
             }
         }
 
-        //已被持有: 判斷是否殘留
-        let st = null
-        try {
-            st = fs.statSync(dir)
-        }
-        catch (err) {
-            if (err.code === 'ENOENT') {
-                continue //剛好被釋放, 立即重試
-            }
-            throw new Error(`can not stat lock ${path.basename(dir)} (code ${err.code})`)
-        }
-        if (Date.now() - st.mtimeMs > staleMs) {
-            //殘留: 移除前再確認一次仍為同一份殘留(時間未被更新)
-            try {
-                let st2 = fs.statSync(dir)
-                if (st2.mtimeMs === st.mtimeMs) {
-                    fs.rmSync(dir, { recursive: true, force: true })
-                }
-            }
-            catch (err) {
-                //已被他方移除或更新, 重試即可
-            }
+        let held = checkHeld(dir, staleMs)
+        if (held.state === 'gone' && quick < QUICK_RETRIES) {
+            quick++
             continue
         }
-
         if (attempt >= retries) {
-            throw new Error(`lock busy: ${path.basename(dir)}`)
+            throw new Error(held.state === 'stuck' ? `can not remove stale lock ${path.basename(dir)} (code ${held.code})` : `lock busy: ${path.basename(dir)}`)
         }
+        attempt++
         await delay(minWaitMs + Math.random() * (maxWaitMs - minWaitMs))
     }
 

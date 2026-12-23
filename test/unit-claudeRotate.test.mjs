@@ -4,7 +4,7 @@ import os from 'os'
 import path from 'path'
 import assert from 'assert'
 import WManageAi from '../src/WManageAi.mjs'
-import { getBlocked } from '../src/claudeQuota.mjs'
+import { getBlocked, getUsedMax, pickWindows } from '../src/claudeQuota.mjs'
 
 
 let { rotateClaude, switchClaude } = WManageAi
@@ -40,7 +40,10 @@ function resetLive(n) {
     fs.rmSync(path.join(opt.slotsRoot, '_active.json'), { force: true })
 }
 
-let liveUuid = () =>JSON.parse(fs.readFileSync(path.join(opt.configDir, '.credentials.json'), 'utf8')).claudeAiOauth.accountUuid
+let liveUuid = () => JSON.parse(fs.readFileSync(path.join(opt.configDir, '.credentials.json'), 'utf8')).claudeAiOauth.accountUuid
+
+//liveUuidOrNone, 同liveUuid, 無使用中憑證者為空字串
+let liveUuidOrNone = () => (fs.existsSync(path.join(opt.configDir, '.credentials.json')) ? liveUuid() : '')
 
 //quota, 依帳號給視窗陣列; 值為函數則執行之(供模擬拋錯或查詢期間之變動)
 function quota(m) {
@@ -146,10 +149,65 @@ describe('unit-claudeRotate', function() {
 
     it('never switches to an account whose login has expired', async function() {
         putSlot('b', { refreshTokenExpiresAt: Date.now() - 1000 })
-        let r = await run(['a', 'b'], { a: [win(100)], b: [win(0)] })
+        let r = await run(['a', 'b', 'c'], { a: [win(100)], b: [win(0)], c: [win(100)] })
         assert.strict.equal(r.action, 'exhausted')
         assert.strict.equal(r.candidates[0].state, 'login-expired')
         assert.strict.equal(liveUuid(), 'uuid-a')
+    })
+
+    //R6: 帳號不足以「可用帳號」計(使用中者, 及憑證完整、登入未過期且未標記可能過期之槽位), 與列表、切換同一計數
+    it('an account whose login has expired does not count: 2 in the list and 1 usable is single, nothing queried', async function() {
+        putSlot('b', { refreshTokenExpiresAt: Date.now() - 1000 })
+        let r = await run(['a', 'b'], { a: [win(100)], b: [win(0)] })
+        assert.strict.equal(r.action, 'single')
+        assert.strict.equal(r.accounts, 1)
+        assert.strict.equal(r.slots, 2)
+        assert.strict.equal(r.reason, 'only 1 usable of 2 accounts in the list, at least 2 required')
+        assert.strict.deepEqual(calls, [])
+        //未給emails者同
+        fs.rmSync(path.join(opt.slotsRoot, 'c@x.com'), { recursive: true })
+        let r2 = await rotateClaude({ ...opt, funGetQuota: quota({}) })
+        assert.strict.deepEqual([r2.action, r2.accounts, r2.slots], ['single', 1, 2])
+        //無使用中帳號時, 兩個可切換之槽位即足夠(不因沒有使用中者而少算或多算)
+        putSlot('b')
+        fs.rmSync(path.join(opt.configDir, '.credentials.json'))
+        assert.strict.notEqual((await rotateClaude({ ...opt, funGetQuota: quota({}) })).action, 'single')
+        assert.strict.equal(liveUuidOrNone(), '')
+    })
+
+    it('two slot folders holding the same account count as one account when emails is omitted', async function() {
+        fs.cpSync(path.join(opt.slotsRoot, 'a@x.com'), path.join(opt.slotsRoot, 'a2@x.com'), { recursive: true })
+        for (let n of ['b', 'c']) {
+            fs.rmSync(path.join(opt.slotsRoot, `${n}@x.com`), { recursive: true })
+        }
+        let r = await rotateClaude({ ...opt, funGetQuota: quota({ a: [win(1)] }) })
+        assert.strict.deepEqual([r.action, r.accounts, r.slots], ['single', 1, 2])
+        assert.strict.deepEqual(calls, [])
+    })
+
+    it('the active account counts even when its slot copy has expired: with one more usable slot the rotation goes on', async function() {
+        putSlot('a', { refreshTokenExpiresAt: Date.now() - 1000 })
+        let r = await run(['a', 'b'], { a: [win(1)], b: [win(0)] })
+        assert.strict.equal(r.action, 'keep')
+    })
+
+    it('single: every documented field, for a list of one and for a list with too few usable accounts', async function() {
+        let base = { action: 'single', from: '', to: '', usedPercent: null, candidates: [], warnings: [] }
+        assert.strict.deepEqual(await run(['a'], {}), { ...base, reason: 'only 1 account in the list, at least 2 required', accounts: 1, slots: 1 })
+        putSlot('b', { refreshTokenExpiresAt: Date.now() - 1000 })
+        assert.strict.deepEqual(await run(['a', 'b'], {}), { ...base, reason: 'only 1 usable of 2 accounts in the list, at least 2 required', accounts: 1, slots: 2 })
+    })
+
+    //R8: 比例須為有限數字, NaN與無限大之視窗不得當成額度已知
+    it('a window whose used percent is not a finite number is ignored, not taken as known quota', function() {
+        for (let v of [NaN, Infinity, -Infinity, '99', null]) {
+            let q = { windows: [win(v), win(3)] }
+            assert.strict.deepEqual(getBlocked(q, 99.5, false), [], String(v))
+            assert.strict.equal(getUsedMax(q, false), 3, String(v))
+            assert.strict.equal(getUsedMax({ windows: [win(v)] }, false), null, String(v))
+            assert.strict.deepEqual(pickWindows(q).map((w) => w.usedPercent), [null, 3], String(v))
+        }
+        assert.strict.equal(getBlocked({ windows: [win(100)] }, 99.5, false).length, 1)
     })
 
     it('does nothing when the quota of the active account can not be read', async function() {
@@ -205,7 +263,13 @@ describe('unit-claudeRotate', function() {
         assert.strict.equal(liveUuid(), 'uuid-a')
     })
 
-    it('getBlocked counts numeric windows only (a string, a null or a non-object window is ignored) and scoped windows only when asked', function() {
+    it('getUsedMax counts scoped windows only when asked', function() {
+        let q = { windows: [win(50), win(80, { scope: 'Fable' })] }
+        assert.strict.equal(getUsedMax(q, false), 50)
+        assert.strict.equal(getUsedMax(q, true), 80)
+    })
+
+    it('getBlocked counts numeric windows only(a string, a null or a non-object window is ignored) and scoped windows only when asked', function() {
         let ws = [null, 'x', 7, { usedPercent: '100', scope: '' }, { usedPercent: 100, scope: '' }, { usedPercent: 100, scope: 'Fable' }, { usedPercent: 99.4, scope: '' }]
         assert.strict.deepEqual(getBlocked({ windows: ws }, 99.5, false), [{ usedPercent: 100, scope: '' }])
         assert.strict.deepEqual(getBlocked({ windows: ws }, 99.5, true), [{ usedPercent: 100, scope: '' }, { usedPercent: 100, scope: 'Fable' }])
@@ -233,7 +297,8 @@ describe('unit-claudeRotate', function() {
             [{ includeScoped: 1 }, 'invalid opt.includeScoped: must be a boolean'],
             [{ includeScoped: 'true' }, 'invalid opt.includeScoped: must be a boolean'],
             [{ funGetQuota: 1 }, 'invalid opt.funGetQuota: must be a function'],
-            [{ slotsRoot: '' }, 'invalid opt.slotsRoot: must be a non-empty string without NUL'],
+            [{ slotsRoot: '' }, 'invalid opt.slotsRoot: must be a non-empty string'],
+            [{ slotsRoot: 'secret\0x' }, 'invalid opt.slotsRoot: must not contain a NUL character'],
         ]
         for (let [o, msg] of cases) {
             await assert.rejects(run(['a', 'b'], { a: [win(0)] }, o), (err) => err.message === msg, JSON.stringify(o))
@@ -329,6 +394,11 @@ describe('unit-claudeRotate', function() {
         let r3 = await rotateClaude({ ...opt, funGetQuota: quota({ a: [win(100)] }) })
         assert.strict.equal(r3.action, 'single')
         assert.strict.equal(r3.accounts, 1)
+        //憑證無效之槽位不計為可用, 但計入槽位數(同列表與切換)
+        putSlot('b', { refreshToken: '' })
+        let r5 = await rotateClaude({ ...opt, funGetQuota: quota({}) })
+        assert.strict.deepEqual([r5.action, r5.accounts, r5.slots, r5.reason], ['single', 1, 2, 'only 1 usable of 2 accounts in the list, at least 2 required'])
+        fs.rmSync(path.join(opt.slotsRoot, 'b@x.com'), { recursive: true })
         fs.rmSync(path.join(opt.slotsRoot, 'a@x.com'), { recursive: true })
         let r4 = await rotateClaude({ ...opt, funGetQuota: quota({ a: [win(100)] }) })
         assert.strict.equal(r4.action, 'single')

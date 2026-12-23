@@ -5,9 +5,10 @@ import net from 'net'
 import path from 'path'
 import { spawn } from 'child_process'
 import assert from 'assert'
+import isPidAlive from 'wsemi/src/isPidAlive.mjs'
 import WPubsubClient from 'w-pubsub/src/WPubsubClient.mjs'
 import { getEventPaths, readEventToken, HOST } from '../src/eventCommon.mjs'
-import { writeInbox, listInbox, readNotified, ackInbox, isAlive } from '../src/eventInbox.mjs'
+import { writeInbox, listInbox, readNotified, ackInbox } from '../src/eventInbox.mjs'
 import { startEventHub, ensureEventHub } from '../src/eventHub.mjs'
 import { eventSend } from '../src/eventSend.mjs'
 import { openReceiver } from '../src/eventReceiver.mjs'
@@ -398,7 +399,7 @@ describe('unit-eventHub', function() {
                     catch (err) {
                         //已結束
                     }
-                    await waitFor(() => !isAlive(pid), 15000, '中樞行程結束')
+                    await waitFor(() => !isPidAlive(pid), 15000, '中樞行程結束')
                 }
                 await fx3.cleanup()
             }

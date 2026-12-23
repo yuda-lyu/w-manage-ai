@@ -7,6 +7,7 @@ import { mock } from 'node:test'
 import assert from 'assert'
 import WManageAi from '../src/WManageAi.mjs'
 import { getSessionHint, errBrief, safeEmail, getClaudeVersion } from '../src/claudeSwitchLog.mjs'
+import { writeTextAtomic } from '../src/claudeStore.mjs'
 import { fmtTime } from '../src/cliCommon.mjs'
 import { runSwitchCli } from '../src/cliSwitch.mjs'
 import { runRotateCli } from '../src/cliRotate.mjs'
@@ -61,7 +62,7 @@ let readLog = (fp = logPath()) => {
 let SESSION_HINT = getSessionHint()
 
 
-let START = (src, from, to, ver = '9.8.7') =>`切換開始: 來源=${src}, ${from} -> ${to}, Claude Code版本=${ver}`
+let START = (src, from, to, ver = '9.8.7') => `切換開始: 來源=${src}, ${from} -> ${to}, Claude Code版本=${ver}`
 let LOCKED = '取得Claude Code之鎖: 成功'
 let S1 = '步驟1 寫回使用中帳號至槽位'
 let S2 = '步驟2 寫入目標憑證'
@@ -256,6 +257,24 @@ describe('unit-switchLog', function() {
             })
             await assert.rejects(switchClaude('b@x.com', base()), { message: 'can not write .credentials.json: operation failed (code EPERM)' })
             assert.strict.deepEqual(readLog().slice(-2), [`${S2}: 失敗 (Error EPERM)`, '切換結束: 失敗'])
+        })
+
+        it('a target file held for a moment: the write is retried up to 10 times and then succeeds; one more failure gives up', async function() {
+            let fp = path.join(fx.opt.configDir, 'held.json')
+            let n = 0
+            let limit = 10
+            patch(fs, 'renameSync', (real) => (a, b) => {
+                if (path.resolve(b) === path.resolve(fp) && ++n <= limit) {
+                    throw Object.assign(new Error('denied'), { code: 'EPERM' })
+                }
+                return real(a, b)
+            })
+            writeTextAtomic(fp, 'x')
+            assert.strict.deepEqual([fs.readFileSync(fp, 'utf8'), n], ['x', 11])
+            n = 0
+            limit = 11
+            assert.throws(() => writeTextAtomic(fp, 'y'), { code: 'EPERM', message: 'can not write held.json: operation failed (code EPERM)' })
+            assert.strict.deepEqual([fs.readFileSync(fp, 'utf8'), n], ['x', 11])
         })
 
         it('writing the global config fails: step 2 stays logged as done, the step 3 failure line follows', async function() {
@@ -682,6 +701,7 @@ describe('unit-switchLog', function() {
             assert.strict.equal(errBrief(new Error('lock busy: .claude.json.lock')), '(Error) lock busy: .claude.json.lock')
             assert.strict.equal(errBrief(new Error('can not create lock .oauth_refresh.lock (code EPERM)')), '(Error) can not create lock .oauth_refresh.lock (code EPERM)')
             assert.strict.equal(errBrief(new Error('can not stat lock x.lock (code EPERM)')), '(Error) can not stat lock x.lock (code EPERM)')
+            assert.strict.equal(errBrief(new Error('can not remove stale lock x.lock (code EPERM)')), '(Error) can not remove stale lock x.lock (code EPERM)')
             assert.strict.equal(errBrief(new Error('lock busy: a\nSENTINEL')), '(Error)')
             assert.strict.equal(errBrief(new Error('other can not create lock x')), '(Error)')
             assert.strict.equal(errBrief(null), '(null)')
@@ -706,6 +726,9 @@ describe('unit-switchLog', function() {
             let long = getSessionHint({ CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: `a\nb\r\tc${'y'.repeat(80)}` })
             assert.ok(long.endsWith(`=a b c${'y'.repeat(27)}...`), long)
             assert.ok(!/\p{Cc}/u.test(long))
+            //雙向控制與零寬等不可見字元換成?(不得顛倒其後文字之顯示次序); 截短不切開代理對
+            assert.ok(getSessionHint({ CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '\u202Eab\u200Bc' }).endsWith('=?ab?c'))
+            assert.ok(getSessionHint({ CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: `${'z'.repeat(31)}\u{20000}y` }).endsWith(`=${'z'.repeat(31)}\u{20000}...`))
             //32字者原樣, 33字者截短
             assert.ok(getSessionHint({ CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: 'z'.repeat(32) }).endsWith(`=${'z'.repeat(32)}`))
             assert.ok(getSessionHint({ CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: 'z'.repeat(33) }).endsWith(`=${'z'.repeat(32)}...`))

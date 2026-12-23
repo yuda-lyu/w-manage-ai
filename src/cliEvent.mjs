@@ -1,5 +1,6 @@
 import path from 'path'
-import { EVENT_EXIT, EventError, getEventPaths, isTarget, isPathStr } from './eventCommon.mjs'
+import chkPath from 'wsemi/src/chkPath.mjs'
+import { EVENT_EXIT, MINUTES, EventError, getEventPaths, isTarget, chkMinutes } from './eventCommon.mjs'
 import { appendLog, fmtTime, toNum, toInt } from './cliCommon.mjs'
 import { startEventHub, ensureEventHub } from './eventHub.mjs'
 import { eventSend } from './eventSend.mjs'
@@ -62,7 +63,7 @@ function readPortRoot(o, usePort = true) {
         r.port = p
     }
     if (o['--event-root'] !== undefined) {
-        if (!isPathStr(o['--event-root'])) {
+        if (chkPath(o['--event-root'], '--event-root') !== '') {
             throw new Error('--event-root 須為非空之資料夾路徑(空字串會被解析為目前之工作目錄)')
         }
         r.eventRoot = path.resolve(o['--event-root'])
@@ -88,7 +89,7 @@ function readOwnerFlag(o) {
     if (o['--owner'] === undefined) {
         return ''
     }
-    if (!isPathStr(o['--owner'])) {
+    if (chkPath(o['--owner'], '--owner') !== '') {
         throw new Error('--owner 須為非空之資料夾路徑')
     }
     return o['--owner']
@@ -105,14 +106,7 @@ let HANDED_TEXT = (target) => `對象 ${target} 之本接收端已交接給另�
 
 //readMinutes, 取分鐘數參數(十進位非負數, 可含小數); 未給用預設; positive為true時須大於0
 function readMinutes(o, key, dflt, positive) {
-    if (o[key] === undefined) {
-        return dflt
-    }
-    let n = toNum(o[key])
-    if (!Number.isFinite(n) || (positive && n <= 0) || n > 525600) {
-        throw new Error(`${key} 須為${positive ? '大於0' : '不小於0'}且不超過525600之數字(分鐘)`)
-    }
-    return n
+    return chkMinutes(o[key] === undefined ? undefined : toNum(o[key]), `${key} `, positive, dflt)
 }
 
 
@@ -201,6 +195,9 @@ async function runHubCli(args, env = {}) {
         try {
             let r = await ensureEventHub({ ...opt, timeoutMs: cfg.timeoutSec * 1000 })
             out(r.state === 'running' ? `中樞已在執行(127.0.0.1:${r.port})` : `已啟動中樞(127.0.0.1:${r.port}, pid ${r.pid})`)
+            if (r.keptTimers !== undefined) {
+                printErr(`注意: 曾有毀損之排程檔已保留(位於事件根目錄: ${r.keptTimers.join(', ')}), 其中不合格之排程未載入; 處理後移走該檔即不再提示`)
+            }
             return EVENT_EXIT.ok
         }
         catch (err) {
@@ -326,8 +323,8 @@ async function runWaitCli(args, env = {}) {
             attended: o['--attended'] === true,
             handover: o['--handover'] === true,
             owner: readOwnerFlag(o),
-            timeoutMin: readMinutes(o, '--timeout-min', hook ? 55 : 30, true),
-            remindMin: readMinutes(o, '--remind-min', 30, false),
+            timeoutMin: readMinutes(o, '--timeout-min', hook ? MINUTES.hook : MINUTES.wait, true),
+            remindMin: readMinutes(o, '--remind-min', MINUTES.remind, false),
             opt: readPortRoot(o),
         }
     }
@@ -412,8 +409,8 @@ async function runStreamCli(args, env = {}) {
         let { o } = parseEventFlags(args, { values: ['--target', '--max-minutes', '--remind-min', '--owner', '--port', '--event-root'], flags: ['--handover'] })
         cfg = {
             target: readTarget(o),
-            maxMinutes: readMinutes(o, '--max-minutes', 29, true),
-            remindMin: readMinutes(o, '--remind-min', 30, false),
+            maxMinutes: readMinutes(o, '--max-minutes', MINUTES.stream, true),
+            remindMin: readMinutes(o, '--remind-min', MINUTES.remind, false),
             handover: o['--handover'] === true,
             owner: readOwnerFlag(o),
             opt: readPortRoot(o),
@@ -552,7 +549,7 @@ async function runHookConfigCli(args, env = {}) {
             throw new Error('--timeout-sec 須為120至86400之整數秒')
         }
         let owner = readOwnerFlag(o)
-        cfg = { target: readTarget(o), timeoutSec, remindMin: readMinutes(o, '--remind-min', 30, false), attended: o['--attended'] === true, handover: o['--handover'] === true, ...(owner === '' ? {} : { owner }), ...readPortRoot(o) }
+        cfg = { target: readTarget(o), timeoutSec, remindMin: readMinutes(o, '--remind-min', MINUTES.remind, false), attended: o['--attended'] === true, handover: o['--handover'] === true, ...(owner === '' ? {} : { owner }), ...readPortRoot(o) }
         //設定片段之驗證(路徑含不支援之字元等)亦屬參數錯誤, 一併以用法錯誤回報
         r = getEventHookConfig({ ...cfg, ...(env.nodePath ? { nodePath: env.nodePath } : {}), ...(env.scriptPath ? { scriptPath: env.scriptPath } : {}) })
     }

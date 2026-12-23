@@ -1,43 +1,31 @@
 import WPubsubClient from 'w-pubsub/src/WPubsubClient.mjs'
-import { HOST, EventError, MSG_HUB_DOWN } from './eventCommon.mjs'
+import pmTimeout from 'wsemi/src/pmTimeout.mjs'
+import { HOST, EventError, MSG_HUB_DOWN, readTokenState } from './eventCommon.mjs'
 
 
 //事件類之MQTT用戶端共用: 受限之關閉、逾時包裝、中樞可連性探測、連線錯誤分類
 
 
-//sleepMs, 等待毫秒
-let sleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-
-
-//withTimeout, 等待pm至多ms毫秒, 逾時以onTimeout()之回傳值reject; 計時器於結束時清除
-function withTimeout(pm, ms, onTimeout) {
-    return new Promise((resolve, reject) => {
-        let t = setTimeout(() => reject(onTimeout()), ms)
-        pm.then((v) => {
-            clearTimeout(t)
-            resolve(v)
-        }, (err) => {
-            clearTimeout(t)
-            reject(err)
+//withTimeout, 等待pm至多ms毫秒, 逾時以onTimeout()之回傳值reject(pm自身之錯誤原樣拋出); 計時器於結束時清除
+async function withTimeout(pm, ms, onTimeout) {
+    let timedOut = false
+    try {
+        return await pmTimeout(pm, ms, {
+            onTrace: (e) => {
+                timedOut = timedOut || e.type === 'timeout'
+            }
         })
-    })
+    }
+    catch (err) {
+        throw timedOut ? onTimeout() : err
+    }
 }
 
 
-//clearBounded, 關閉用戶端(或中樞之伺服器, 凡有clear()者)並至多等ms毫秒(clear之收尾不應拖住命令列之結束); 等待用之計時器於結束時清除, 不殘留
+//clearBounded, 關閉用戶端(或中樞之伺服器, 凡有clear()者)並至多等ms毫秒(clear之收尾不應拖住命令列之結束), 關閉失敗與逾時皆不拋錯; 等待用之計時器於結束時清除, 不殘留
 async function clearBounded(wpc, ms = 3000) {
-    let t = null
-    try {
-        await Promise.race([
-            Promise.resolve(wpc.clear()).catch(() => {}),
-            new Promise((resolve) => {
-                t = setTimeout(resolve, ms)
-            }),
-        ])
-    }
-    finally {
-        clearTimeout(t)
-    }
+    let pm = Promise.resolve(wpc.clear())
+    await pmTimeout(pm, ms).catch(() => {})
 }
 
 
@@ -90,4 +78,14 @@ function hubDownError(extra = '') {
 }
 
 
-export { sleepMs, withTimeout, clearBounded, isConnRefused, isAuthRefused, probeHub, hubDownError }
+//needToken, 取發布端與接收端連線用之中樞憑證; 取不到者拋中樞不可連, 並寫明是尚未啟動過或憑證檔讀不到
+function needToken(paths) {
+    let { token, code } = readTokenState(paths)
+    if (token === '') {
+        throw hubDownError(code === '' ? '(此事件根目錄尚未啟動過中樞)' : `(中樞憑證檔讀不到, code ${code})`)
+    }
+    return token
+}
+
+
+export { withTimeout, clearBounded, isConnRefused, isAuthRefused, probeHub, hubDownError, needToken }

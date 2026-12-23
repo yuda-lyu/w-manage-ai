@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import maskDiagCtrl from 'wsemi/src/maskDiagCtrl.mjs'
 import { MIN_ACCOUNTS } from './claudeMulti.mjs'
 
 
@@ -94,6 +95,12 @@ function parseFlags(args, { values = [], flags = [] }) {
 }
 
 
+//maskCtl, 單行顯示用: 連續之控制字元(換行、定位等)換成一個空白, 其餘不可見之格式字元(雙向控制、零寬、行段分隔)各換成?
+function maskCtl(v) {
+    return maskDiagCtrl(String(v).replace(/\p{Cc}+/gu, ' '))
+}
+
+
 //toNum, 十進位非負數字串(整數或小數)轉數字, 其餘(十六進位、科學記號、空白、正負號)回傳NaN, 避免Number()對怪異字串靜默得出值
 function toNum(s) {
     return typeof s === 'string' && /^\d+(?:\.\d+)?$/.test(s) ? Number(s) : NaN
@@ -106,10 +113,16 @@ function toInt(s) {
 }
 
 
-//singleHelp, 本機帳號不足以輪換或切換時之說明(逐行); n為判定所用之帳號數
-function singleHelp(n) {
+//singleHelp, 本機帳號不足以輪換或切換時之說明(逐行); n為可用帳號數(判定所用, 見claudeMulti之countUsable), slots為槽位數, 兩者不同時另寫明其餘槽位不可用之原因
+function singleHelp(n, slots = n) {
+    let head = slots === n
+        ? [`本機目前只有 ${n} 個帳號, 自動輪換與切換至少需要 ${MIN_ACCOUNTS} 個帳號`]
+        : [
+            `本機目前有 ${slots} 個槽位, 其中 ${n} 個可用, 自動輪換與切換至少需要 ${MIN_ACCOUNTS} 個可用帳號`,
+            '其餘槽位不可用: 憑證不完整、登入已過期或標記[可能過期], 以 node claudeLogin.mjs <email> 重新登入後即可用',
+        ]
     return [
-        `本機目前只有 ${n} 個帳號, 自動輪換與切換至少需要 ${MIN_ACCOUNTS} 個帳號`,
+        ...head,
         '請先備妥第二個帳號:',
         '  1. 收錄目前使用中之帳號: node claudeCapture.mjs',
         '  2. 登入其他帳號: node claudeLogin.mjs <email>(會開啟瀏覽器, 須由使用者在終端機操作完成登入)',
@@ -118,4 +131,4 @@ function singleHelp(n) {
 }
 
 
-export { EXIT, LOG_MAX_BYTES, fmtTime, appendLog, makeEmit, parseFlags, toNum, toInt, singleHelp }
+export { EXIT, LOG_MAX_BYTES, fmtTime, appendLog, makeEmit, parseFlags, maskCtl, toNum, toInt, singleHelp }

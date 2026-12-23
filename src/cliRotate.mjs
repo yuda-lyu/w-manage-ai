@@ -107,7 +107,7 @@ function watcherLines(w) {
  *
  * @param {Array} args 輸入命令列參數
  * @param {Object} [env={}] 輸入執行環境: opt為轉傳各函數之設定(slotsRoot、configDir、globalConfigPath、funGetQuota), extra為另轉傳startRotateClaude之設定, out為輸出函數, now為取現在時間之函數, onStart為常駐啟動後以控制代碼呼叫之函數, handleSignals為是否接收SIGINT與SIGTERM並正常停止, env為切換後提示所讀之環境變數(預設process.env)
- * @returns {Promise} 回傳Promise, resolve為離開碼: 0=正常(未達門檻、已切換、不在清單、另一個輪換執行中、已有監看者、監看正常結束); 1=執行失敗、查不到額度、停止請求逾時; 2=參數錯誤; 3=清單內已無可用帳號; 4=本機帳號不足2個
+ * @returns {Promise} 回傳Promise, resolve為離開碼: 0=正常(未達門檻、已切換、不在清單、另一個輪換執行中、已有監看者、監看正常結束); 1=執行失敗、查不到額度、停止請求逾時; 2=參數錯誤; 3=清單內已無可用帳號; 4=本機可用帳號不足2個
  */
 async function runRotateCli(args, env = {}) {
     let opt = env.opt ?? {}
@@ -129,13 +129,15 @@ async function runRotateCli(args, env = {}) {
             emit(getSessionHint(env.env ?? process.env))
         }
     }
-    //helpSingle, 帳號不足之說明; 數字取輪換判定所用之帳號數(r.accounts), 不另取槽位數(清單過短時槽位可能足夠)
+    //helpSingle, 帳號不足之說明; 數字取輪換判定所用者: r.accounts為可用帳號數, r.slots為清單之帳號數(未給--emails者為全部槽位數)
     let helpSingle = (r) => {
         if (cfg.emails !== null) {
-            emit(`輪換清單(--emails)只有 ${r.accounts} 個帳號, 至少需要 ${MIN_ACCOUNTS} 個; 請給至少 ${MIN_ACCOUNTS} 個帳號, 或省略 --emails 取全部槽位`)
+            emit(r.slots === r.accounts
+                ? `輪換清單(--emails)只有 ${r.accounts} 個帳號, 至少需要 ${MIN_ACCOUNTS} 個; 請給至少 ${MIN_ACCOUNTS} 個帳號, 或省略 --emails 取全部槽位`
+                : `輪換清單(--emails)有 ${r.slots} 個帳號, 其中 ${r.accounts} 個可用, 至少需要 ${MIN_ACCOUNTS} 個可用帳號; 登入已過期或標記可能過期者以 node claudeLogin.mjs <email> 重新登入`)
             return
         }
-        for (let line of singleHelp(r.accounts)) {
+        for (let line of singleHelp(r.accounts, r.slots)) {
             emit(line)
         }
     }

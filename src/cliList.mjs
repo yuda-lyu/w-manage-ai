@@ -1,5 +1,5 @@
 import WManageAi from './WManageAi.mjs'
-import { isSingle } from './claudeMulti.mjs'
+import { countUsable, isSingle } from './claudeMulti.mjs'
 import { EXIT, fmtTime, parseFlags, singleHelp } from './cliCommon.mjs'
 import { STALE_REMEDY } from './claudeActive.mjs'
 
@@ -31,7 +31,7 @@ function quotaLines(r) {
  *
  * @param {Array} args 輸入命令列參數, 可給--quota
  * @param {Object} [env={}] 輸入執行環境: opt為轉傳listClaude之設定, out與err為輸出函數
- * @returns {Promise} 回傳Promise, resolve為離開碼: 0=已列出(槽位不足2個者另印說明); 1=列出失敗; 2=參數錯誤
+ * @returns {Promise} 回傳Promise, resolve為離開碼: 0=已列出(可用帳號不足2個者另印說明, 寫明槽位數與其中可用者); 1=列出失敗; 2=參數錯誤
  */
 async function runListCli(args, env = {}) {
     let out = env.out ?? ((s) => console.log(s))
@@ -63,8 +63,9 @@ async function runListCli(args, env = {}) {
             }
         }
         out(`(* 為目前使用中; 可切換 = 非使用中、憑證有效且登入未過期${rs.some((r) => r.stale) ? ', 未標記[可能過期]' : ''})`)
-        if (isSingle(rs.length)) {
-            for (let line of singleHelp(rs.length)) {
+        let usable = countUsable(rs)
+        if (isSingle(usable)) {
+            for (let line of singleHelp(usable, rs.length)) {
                 out(line)
             }
         }

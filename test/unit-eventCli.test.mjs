@@ -4,10 +4,11 @@ import os from 'os'
 import net from 'net'
 import path from 'path'
 import assert from 'assert'
+import isPidAlive from 'wsemi/src/isPidAlive.mjs'
 import { spawn } from 'child_process'
 import { fileURLToPath } from 'url'
 import { getEventPaths, readEventToken, DEFAULT_PORT, EVENT_EXIT, HOOK_WAKE } from '../src/eventCommon.mjs'
-import { listInbox, readNotified, isAlive } from '../src/eventInbox.mjs'
+import { listInbox, readNotified } from '../src/eventInbox.mjs'
 import { openReceiver } from '../src/eventReceiver.mjs'
 import { runHook, ATTENDED_ENV } from '../src/eventHook.mjs'
 import { probeHub } from '../src/eventClient.mjs'
@@ -567,11 +568,11 @@ describe('unit-eventCli', function() {
                 assert.ok(m, a.stdout)
                 assert.strictEqual(Number(m[1]), port2)
                 pid = Number(m[2])
-                assert.ok(isAlive(pid))
+                assert.ok(isPidAlive(pid))
                 let b = await fx2.cli('eventHub.mjs', ['--ensure', '--port', String(port2)], { timeoutMs: 60000 })
                 assert.strictEqual(b.code, 0, b.stderr)
                 assert.match(b.stdout, /中樞已在執行/)
-                assert.strictEqual(isAlive(pid), true)
+                assert.strictEqual(isPidAlive(pid), true)
             }
             finally {
                 if (pid > 0) {
@@ -581,7 +582,7 @@ describe('unit-eventCli', function() {
                     catch (err) {
                         //已結束
                     }
-                    await waitFor(() => !isAlive(pid), 15000, '中樞行程結束')
+                    await waitFor(() => !isPidAlive(pid), 15000, '中樞行程結束')
                 }
                 await fx2.cleanup()
             }

@@ -275,10 +275,45 @@ describe('unit-listClaude', function() {
             assert.strict.equal(row(rows, 'c').accessTokenExpiresInMin, 60)
             //106660800 ms = 123.45 x 864000 ms: 小數2位取整為1.23日
             assert.strict.equal(row(rows, 'c').refreshTokenExpiresInDays, 1.23)
+            //遠期者之換算不失準(每分鐘60000毫秒、每0.01日864000毫秒)
+            fx.putSlot('b', { expiresAt: T + 1000000 * 60000, refreshTokenExpiresAt: T + 10000 * 86400000 })
+            let far = row(await atFixed(T, () => listClaude(fx.opt)), 'b')
+            assert.strict.deepEqual([far.accessTokenExpiresInMin, far.refreshTokenExpiresInDays], [1000000, 10000])
             fx.putSlot('b', { refreshTokenExpiresAt: undefined })
             let rows2 = await atFixed(T, () => listClaude(fx.opt))
             assert.strict.equal(row(rows2, 'b').refreshTokenExpiresInDays, null)
             assert.strict.equal(row(rows2, 'b').switchable, true, 'no login expiry recorded is not an expired login')
+        })
+
+        //putLiveCred, 改寫使用中憑證之效期(模擬Claude Code自行刷新, 槽位副本仍為舊者)
+        let putLiveCred = (o) => fs.writeFileSync(path.join(fx.opt.configDir, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'fake-at-a2', refreshToken: 'fake-rt-a2', accountUuid: 'uuid-a', ...o } }))
+
+        it('the remaining times of the active account come from the live credentials: an expired slot copy is not shown as expired', async function() {
+            let T = Date.now()
+            fx.putSlot('a', { expiresAt: T - 3600000, refreshTokenExpiresAt: T - 86400000 })
+            putLiveCred({ expiresAt: T + 45 * 60000, refreshTokenExpiresAt: T + 5 * 86400000 })
+            let rows = await atFixed(T, () => listClaude(fx.opt))
+            assert.strict.deepEqual([row(rows, 'a').active, row(rows, 'a').accessTokenExpiresInMin, row(rows, 'a').refreshTokenExpiresInDays], [true, 45, 5])
+            //反之: 使用中者已過期而槽位副本仍有效, 顯示已過期
+            fx.putSlot('a', { expiresAt: T + 3600000, refreshTokenExpiresAt: T + 86400000 })
+            putLiveCred({ expiresAt: T - 60000, refreshTokenExpiresAt: T - 86400000 })
+            let rows2 = await atFixed(T, () => listClaude(fx.opt))
+            assert.strict.deepEqual([row(rows2, 'a').accessTokenExpiresInMin, row(rows2, 'a').refreshTokenExpiresInDays], [-1, -1])
+            //使用中者未記效期即為null, 不以槽位副本代之; 非使用中者仍取自槽位
+            putLiveCred({})
+            fx.putSlot('b', { expiresAt: T + 120000 })
+            let rows3 = await atFixed(T, () => listClaude(fx.opt))
+            assert.strict.deepEqual([row(rows3, 'a').accessTokenExpiresInMin, row(rows3, 'a').refreshTokenExpiresInDays], [null, null])
+            assert.strict.equal(row(rows3, 'b').accessTokenExpiresInMin, 2)
+        })
+
+        it('an expiry that is not a finite number counts as not recorded (null), not as valid forever', async function() {
+            //JSON之1e999解析為Infinity
+            let raw = (n) => `{"claudeAiOauth":{"accessToken":"fake-at-${n}","refreshToken":"fake-rt-${n}","accountUuid":"uuid-${n}","expiresAt":1e999,"refreshTokenExpiresAt":1e999}}`
+            fs.writeFileSync(path.join(fx.opt.slotsRoot, 'b@x.com', '.credentials.json'), raw('b'))
+            let rows = await listClaude({ ...fx.opt, withQuota: true, funGetQuota: quotaOf(qall) })
+            assert.strict.deepEqual([row(rows, 'b').accessTokenExpiresInMin, row(rows, 'b').refreshTokenExpiresInDays, row(rows, 'b').quotaState], [null, null, 'expired'])
+            assert.ok(!seen.some((s) => s.email === 'b@x.com'))
         })
 
         it('source and saved time come from meta.json of the slot, and are empty strings when the slot has none', async function() {

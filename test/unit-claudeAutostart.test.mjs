@@ -119,6 +119,8 @@ describe('unit-claudeAutostart', function() {
             assert.ok(dig(r, 'Actions', 'Exec', 'Arguments').text.includes('--interval 15 --threshold 90 '))
             let r2 = parseXml(buildWatchTaskXml({ ...good, threshold: 100, intervalMin: 1440 }))
             assert.ok(dig(r2, 'Actions', 'Exec', 'Arguments').text.includes('--interval 1440 --threshold 100 '))
+            let r3 = parseXml(buildWatchTaskXml({ ...good, threshold: 0.5 }))
+            assert.ok(dig(r3, 'Actions', 'Exec', 'Arguments').text.includes('--interval 1 --threshold 0.5 '))
         })
 
         it('special characters in paths are escaped and read back unchanged (&, <, >, apostrophe, spaces, Chinese)', function() {
@@ -140,12 +142,17 @@ describe('unit-claudeAutostart', function() {
                 [{ scriptPath: '' }, /invalid scriptPath/], [{ scriptPath: 'a"b' }, /invalid scriptPath/], [{ scriptPath: null }, /invalid scriptPath/],
                 [{ logPath: '' }, /invalid logPath/], [{ logPath: 'a"b' }, /invalid logPath/], [{ logPath: 'a\0' }, /invalid logPath/],
                 [{ sid: '' }, /invalid sid/], [{ sid: 'S-1' }, /invalid sid/], [{ sid: 'x' }, /invalid sid/], [{ sid: 'S-1-5-21-1" /><x' }, /invalid sid/], [{ sid: 5 }, /invalid sid/],
-                [{ threshold: 0 }, /invalid threshold/], [{ threshold: 100.1 }, /invalid threshold/], [{ threshold: '99' }, /invalid threshold/], [{ threshold: NaN }, /invalid threshold/], [{ threshold: -1 }, /invalid threshold/],
-                [{ intervalMin: 0 }, /invalid intervalMin/], [{ intervalMin: 1.5 }, /invalid intervalMin/], [{ intervalMin: 1441 }, /invalid intervalMin/], [{ intervalMin: '1' }, /invalid intervalMin/], [{ intervalMin: NaN }, /invalid intervalMin/],
+                [{ threshold: 0 }, /invalid threshold/], [{ threshold: 100.1 }, /invalid threshold/], [{ threshold: 'x99' }, /invalid threshold/], [{ threshold: null }, /invalid threshold/], [{ threshold: NaN }, /invalid threshold/], [{ threshold: -1 }, /invalid threshold/],
+                [{ intervalMin: 0 }, /invalid intervalMin/], [{ intervalMin: 1.5 }, /invalid intervalMin/], [{ intervalMin: 1441 }, /invalid intervalMin/], [{ intervalMin: 'x1' }, /invalid intervalMin/], [{ intervalMin: '1.5' }, /invalid intervalMin/], [{ intervalMin: NaN }, /invalid intervalMin/],
             ]
             for (let [o, re] of bad) {
                 assert.throws(() => buildWatchTaskXml({ ...good, ...o }), re, JSON.stringify(o))
             }
+        })
+
+        it('numeric strings are taken as their numbers (written as plain numbers)', function() {
+            let r = parseXml(buildWatchTaskXml({ ...good, threshold: ' 98.5 ', intervalMin: '1e1' }))
+            assert.ok(dig(r, 'Actions', 'Exec', 'Arguments').text.includes('--interval 10 --threshold 98.5 '))
         })
 
         it('the invalid-input messages never echo the value', function() {

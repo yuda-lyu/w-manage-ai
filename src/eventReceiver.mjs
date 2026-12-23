@@ -1,9 +1,9 @@
 import WPubsubClient from 'w-pubsub/src/WPubsubClient.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
-import { HOST, TARGET_ALL, TOPIC_PREFIX, getEventPaths, getEventPort, readEventToken, chkTarget, isEventShape } from './eventCommon.mjs'
+import { HOST, TARGET_ALL, TOPIC_PREFIX, getEventPaths, getEventPort, chkTarget, isEventShape } from './eventCommon.mjs'
 import { writeInbox } from './eventInbox.mjs'
-import { withTimeout, clearBounded, isConnRefused, isAuthRefused, hubDownError } from './eventClient.mjs'
+import { withTimeout, clearBounded, isConnRefused, isAuthRefused, hubDownError, needToken } from './eventClient.mjs'
 
 
 /**
@@ -33,10 +33,7 @@ async function openReceiver(target, opt = {}) {
     let port = getEventPort(opt)
     let paths = getEventPaths(opt)
 
-    let token = readEventToken(paths)
-    if (token === '') {
-        throw hubDownError('(此事件根目錄尚未啟動過中樞)')
-    }
+    let token = needToken(paths)
 
     let wpc = new WPubsubClient({
         url: `mqtt://${HOST}`,

@@ -4,13 +4,16 @@ import { spawn } from 'child_process'
 import { fileURLToPath } from 'url'
 import WPubsubServer from 'w-pubsub/src/WPubsubServer.mjs'
 import WPubsubClient from 'w-pubsub/src/WPubsubClient.mjs'
+import delay from 'wsemi/src/delay.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
+import isPidAlive from 'wsemi/src/isPidAlive.mjs'
 import {
-    HOST, TOPIC_PREFIX, TOPIC_TIMER, HUB_CLIENT_ID, EventError, getEventPaths, getEventPort, ensureEventToken, readEventToken, isTarget, isEventShape, writeFileAtomic, readJson
+    HOST, TOPIC_PREFIX, TOPIC_TIMER, HUB_CLIENT_ID, EventError, getEventPaths, getEventPort, ensureEventToken, readEventToken, isTarget, isDateMs, isEventShape, cleanTemps
 } from './eventCommon.mjs'
-import { writeInbox, isAlive } from './eventInbox.mjs'
-import { sleepMs, withTimeout, clearBounded, probeHub } from './eventClient.mjs'
+import { writeInbox } from './eventInbox.mjs'
+import { openTimers, listKeptTimers } from './eventTimers.mjs'
+import { withTimeout, clearBounded, probeHub } from './eventClient.mjs'
 
 
 //本機事件中樞: 只綁127.0.0.1之MQTT broker(w-pubsub, LevelDB持久化, 以隨機token驗證)與排程事件之計時服務;
@@ -32,6 +35,9 @@ let READY_WAIT_MS = 5000
  *
  * 中樞綁127.0.0.1, 資料庫於<事件根>/db, 憑證於<事件根>/token(首次啟動時隨機產生); 內含計時服務:
  * 發布端送至控制主題之排程事件存入<事件根>/timers.json, 到期時以QoS 1發布(收到PUBACK才自檔內移除), 中樞重啟後重新載入, 已到期者立即發布
+ *
+ * 排程檔毀損者改名保留(<事件根>/timers.json.corrupt-<時刻>)後以空排程啟動; 讀不到(占用、權限, 3秒內有限重試)或無法改名保留者不啟動;
+ * 個別條目不合格者略過該筆, 下一次存檔前先複製保留(timers.json.invalid-<時刻>); 皆記於log(見eventTimers)
  *
  * @param {Object} [opt={}] 輸入設定物件
  * @param {Number} [opt.port=8717] 輸入監聽埠
@@ -74,19 +80,17 @@ async function startEventHub(opt = {}) {
         throw new EventError('HUB_START', inUse ? `埠${port}已被占用(中樞已在執行, 或為其他程式占用)` : `中樞無法啟動(code ${startErr.code ?? 'unknown'}; 資料庫可能已被另一個中樞鎖住)`)
     }
 
-    //timers: { id: { dueAt, event } }
-    let timers = new Map()
-    let loaded = readJson(paths.timersFile, {})
-    if (loaded !== null && typeof loaded === 'object' && !Array.isArray(loaded)) {
-        for (let [id, o] of Object.entries(loaded)) {
-            if (o !== null && typeof o === 'object' && Number.isFinite(o.dueAt) && isEventShape(o.event) && o.event.id === id) {
-                timers.set(id, { dueAt: o.dueAt, event: o.event })
-            }
-        }
+    //timers, 於監聽成功(已為此根目錄之唯一中樞)後才載入, 載入不得者關閉伺服器並拋錯
+    let book = null
+    try {
+        book = await openTimers(paths, { log, now })
     }
-    let saveTimers = () => {
-        writeFileAtomic(paths.timersFile, JSON.stringify(Object.fromEntries(timers)))
+    catch (err) {
+        await clearBounded(server, 5000)
+        throw err
     }
+    let { timers, save: saveTimers } = book
+    cleanTemps(paths)
 
     let stopped = false
     let tTimer = null
@@ -148,7 +152,7 @@ async function startEventHub(opt = {}) {
             if (topic !== TOPIC_TIMER) {
                 return
             }
-            let ok = message !== null && typeof message === 'object' && message.kind === 'timer' && Number.isFinite(message.dueAt) && isEventShape(message.event)
+            let ok = message !== null && typeof message === 'object' && message.kind === 'timer' && isDateMs(message.dueAt) && isEventShape(message.event)
             if (!ok) {
                 log('timer-drop: 無效之排程訊息')
                 return
@@ -265,19 +269,24 @@ async function startEventHub(opt = {}) {
  * @param {String} [opt.eventRoot] 輸入事件根目錄
  * @param {Number} [opt.timeoutMs=20000] 輸入等待可連之逾時毫秒數
  * @param {String} [opt.hubScript] 輸入中樞命令列(eventHub.mjs)路徑, 預設為本套件根目錄之eventHub.mjs
- * @returns {Promise} 回傳Promise, resolve為{ state: 'running'|'started', port, pid }(running為本來即可連, pid為0), reject為EventError
+ * @returns {Promise} 回傳Promise, resolve為{ state: 'running'|'started', port, pid }(running為本來即可連, pid為0); 事件根目錄內有已保留之毀損排程檔者另帶keptTimers為其檔名陣列(無者無此鍵); reject為EventError
  */
 async function ensureEventHub(opt = {}) {
     let rd = getOptReader('w-manage-ai ensureEventHub', opt)
     let timeoutMs = rd.int('timeoutMs', 20000, { use: 'timer', min: 1 }, 'a positive integer of milliseconds')
-    let hubScript = rd.strict('hubScript', fileURLToPath(new URL('../eventHub.mjs', import.meta.url)), (v) => typeof v === 'string' && v !== '', 'a non-empty string')
+    let hubScript = rd.strictPath('hubScript', fileURLToPath(new URL('../eventHub.mjs', import.meta.url)))
     let port = getEventPort(opt)
     let paths = getEventPaths(opt)
 
+    //toResult, 回報中樞狀態; 有已保留之毀損排程檔者一併列出
+    let toResult = (state, pid) => {
+        let kept = listKeptTimers(paths)
+        return { state, port, pid, ...(kept.length > 0 ? { keptTimers: kept } : {}) }
+    }
     //hubAlive, hub.pid所記之行程存活(中樞完成內部訂閱後才寫下, 即代收已生效)
     let hubAlive = () => {
         try {
-            return isAlive(Number(fs.readFileSync(paths.hubPid, 'utf8').trim()))
+            return isPidAlive(fs.readFileSync(paths.hubPid, 'utf8').trim())
         }
         catch (err) {
             return false
@@ -287,9 +296,13 @@ async function ensureEventHub(opt = {}) {
     let alreadyRunning = async () => {
         let end = Date.now() + Math.min(timeoutMs, READY_WAIT_MS)
         while (!hubAlive() && Date.now() < end) {
-            await sleepMs(100)
+            await delay(100)
         }
-        return { state: 'running', port, pid: 0 }
+        //該行程可能於可連之後才放棄啟動(如排程檔讀不到): 未就緒者再探測一次
+        if (!hubAlive() && !(await probeHub({ port, token: readEventToken(paths), timeoutMs: 2000 }))) {
+            throw new EventError('HUB_START', `中樞於啟動中結束, 詳見${path.basename(paths.hubLog)}(位於事件根目錄)`)
+        }
+        return toResult('running', 0)
     }
 
     if (await probeHub({ port, token: readEventToken(paths), timeoutMs: 2000 })) {
@@ -326,17 +339,17 @@ async function ensureEventHub(opt = {}) {
     let deadline = Date.now() + timeoutMs
     let reachable = false
     while (Date.now() < deadline) {
-        await sleepMs(250)
+        await delay(250)
         if (spawnErr !== null) {
             throw new EventError('HUB_START', `無法啟動中樞(code ${spawnErr.code ?? 'unknown'})`)
         }
         reachable = await probeHub({ port, token: readEventToken(paths), timeoutMs: 1000 })
         if (reachable && hubReady()) {
-            return { state: 'started', port, pid: child.pid }
+            return toResult('started', child.pid)
         }
         if (exited) {
             //啟動之行程已結束: 可能是另一個中樞搶先啟動(埠被占), 最後再探測一次
-            await sleepMs(300)
+            await delay(300)
             if (await probeHub({ port, token: readEventToken(paths), timeoutMs: 2000 })) {
                 return alreadyRunning()
             }
@@ -344,7 +357,7 @@ async function ensureEventHub(opt = {}) {
         }
     }
     if (reachable) {
-        return { state: 'started', port, pid: child.pid } //可連而hub.pid寫不下者(記錄於hub.log)
+        return toResult('started', child.pid) //可連而hub.pid寫不下者(記錄於hub.log)
     }
     throw new EventError('HUB_START', `等候逾${Math.round(timeoutMs / 1000)}秒中樞仍不可連, 詳見${path.basename(paths.hubLog)}(位於事件根目錄)`)
 }

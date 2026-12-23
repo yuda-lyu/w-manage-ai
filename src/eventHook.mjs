@@ -1,9 +1,13 @@
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import chkPath from 'wsemi/src/chkPath.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
+import isenum from 'wsemi/src/isenum.mjs'
+import iseint from 'wsemi/src/iseint.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
-import { EVENT_EXIT, HOOK_WAKE, EventError, getEventPaths, chkTarget, sanitizeLine, readJson, writeFileAtomic, isPathStr } from './eventCommon.mjs'
+import isPlainObj from 'wsemi/src/isPlainObj.mjs'
+import { EVENT_EXIT, HOOK_WAKE, MAX_MINUTES, MINUTES, EventError, getEventPaths, chkTarget, chkMinutes, sanitizeLine, readJsonRetry, writeFileAtomic } from './eventCommon.mjs'
 import { waitEvent } from './eventWait.mjs'
 
 
@@ -44,16 +48,18 @@ function formatHookSummary({ target, inboxDir, events, remindMin, ackCmd }) {
  *
  * 非互動session(claude -p等, 環境變數CLAUDE_CODE_SESSION_ATTENDED不為'1')不等候, 立即回傳0; 同一對象已有接收端者回傳0;
  * 有待通知之事件回傳2(叫醒Claude); 逾時或交接給他接收端回傳0; 中樞不可連者回傳2並說明, 且同一對象於remindMin內不再以此叫醒(回傳0);
- * 對象屬他專案者回傳5(非阻擋性錯誤, 不叫醒)並於stderr說明
+ * 對象屬他專案者回傳5(非阻擋性錯誤, 不叫醒)並於stderr說明; 上次叫醒之紀錄讀不到(占用、權限)者reject(EVENT_IO)而不叫醒: 無從得知是否剛叫醒過, 照樣叫醒會於每個回合結束連續叫醒
  *
- * @param {Object} cfg 輸入{ target, timeoutMin, remindMin, attended, handover, owner, cwd }; attended為true時不檢查環境變數(供未設該變數之宿主); owner為專案根(未給者取env.CLAUDE_PROJECT_DIR, 再取cwd之專案根)
+ * @param {Object} cfg 輸入{ target, timeoutMin, remindMin, attended, handover, owner, cwd }; timeoutMin(未給為55)與remindMin(未給為30)給了而無效即reject, 規則同waitEvent; attended為true時不檢查環境變數(供未設該變數之宿主); owner為專案根(未給者取env.CLAUDE_PROJECT_DIR, 再取cwd之專案根)
  * @param {Object} [env={}] 輸入hook行程之環境變數
  * @param {Object} [opt={}] 輸入設定物件(同waitEvent, 另有now)
  * @returns {Promise} 回傳Promise, resolve為{ code, stderr, state }, state為'non-interactive'、'busy'、'timeout'、'handover'、'owner'、'events'、'hub-down'或'hub-down-quiet'
  */
 async function runHook(cfg, env = {}, opt = {}) {
-    let { target, timeoutMin, remindMin, attended = false, handover = false, owner = '', cwd } = cfg
+    let { target, attended = false, handover = false, owner = '', cwd } = cfg
     chkTarget(target)
+    let timeoutMin = chkMinutes(cfg.timeoutMin, 'timeoutMin', true, MINUTES.hook)
+    let remindMin = chkMinutes(cfg.remindMin, 'remindMin', false, MINUTES.remind)
     let rd = getOptReader('w-manage-ai runHook', opt)
     let now = rd.strict('now', Date.now, isfun, 'a function')
     let paths = getEventPaths(opt)
@@ -74,7 +80,12 @@ async function runHook(cfg, env = {}, opt = {}) {
     }
     let fpDown = paths.hubDownFile(target)
     if (r.state !== 'hub-down' && !r.hubDown) {
-        fs.rmSync(fpDown, { force: true }) //中樞已可連, 清除不可連之提示記錄
+        try {
+            fs.rmSync(fpDown, { force: true }) //中樞已可連, 清除不可連之提示記錄
+        }
+        catch (err) {
+            //刪不掉者不影響本次結果(事件已記為已通知, 此時拋錯會使其不被叫醒); 下次可連時再清
+        }
     }
     if (r.state === 'timeout') {
         return { code: EVENT_EXIT.ok, stderr: '', state: 'timeout' }
@@ -85,9 +96,12 @@ async function runHook(cfg, env = {}, opt = {}) {
         return { code: HOOK_WAKE, stderr: r.hubDown ? `${text}\n(注意: ${r.message})` : text, state: 'events' }
     }
 
-    //hub-down: 同一對象於remindMin內只叫醒一次
-    let last = readJson(fpDown, null)
-    let at = last !== null && Number.isFinite(last.at) ? last.at : 0
+    //hub-down: 同一對象於remindMin內只叫醒一次; 紀錄不存在或毀損者視為未叫醒過(隨即重寫, 至多多叫醒一次)
+    let last = await readJsonRetry(fpDown, isPlainObj)
+    if (last.state === 'unreadable') {
+        throw new EventError('EVENT_IO', `${r.message}; 上次叫醒之紀錄讀不到(code ${last.code}), 本次不叫醒`)
+    }
+    let at = Number.isFinite(last.value?.at) ? last.value.at : 0
     if (at > 0 && now() - at < Math.round(remindMin * 60000)) {
         return { code: EVENT_EXIT.ok, stderr: '', state: 'hub-down-quiet' }
     }
@@ -114,29 +128,31 @@ async function runHook(cfg, env = {}, opt = {}) {
  * @returns {Object} 回傳{ settings, command, timeoutMin }, settings為可貼入settings.json之物件; 命令以雙引號包住路徑, 故nodePath、scriptPath、eventRoot、owner不得含雙引號、反引號、$、%與控制字元(拋EVENT_INVALID)
  */
 function getEventHookConfig(cfg) {
-    let { target, timeoutSec = 3600, remindMin = 30, port, eventRoot, attended = false, handover = false, owner, nodePath = process.execPath, scriptPath = fileURLToPath(new URL('../eventWait.mjs', import.meta.url)) } = cfg
+    let { target, timeoutSec = 3600, remindMin = MINUTES.remind, port, eventRoot, attended = false, handover = false, owner, nodePath = process.execPath, scriptPath = fileURLToPath(new URL('../eventWait.mjs', import.meta.url)) } = cfg
     chkTarget(target)
-    if (!Number.isInteger(timeoutSec) || timeoutSec < 120 || timeoutSec > 86400) {
+    //數字字串亦收, 轉為數值後使用
+    if (!iseint(timeoutSec, { min: 120, max: 86400 })) {
         throw new EventError('EVENT_INVALID', 'timeoutSec須為120至86400之整數')
     }
-    if (typeof remindMin !== 'number' || !Number.isFinite(remindMin) || remindMin < 0 || remindMin > 525600) {
-        throw new EventError('EVENT_INVALID', 'remindMin須為0至525600之數字')
+    timeoutSec = Number(timeoutSec)
+    if (!isenum(remindMin, { min: 0, max: MAX_MINUTES })) {
+        throw new EventError('EVENT_INVALID', `remindMin須為0至${MAX_MINUTES}之數字`)
     }
-    if (port !== undefined && !(Number.isInteger(port) && port >= 1 && port <= 65535)) {
+    if (port !== undefined && !iseint(port, { use: 'port' })) {
         throw new EventError('EVENT_INVALID', 'port須為1至65535之整數')
     }
-    if (eventRoot !== undefined && !isPathStr(eventRoot)) {
+    if (eventRoot !== undefined && chkPath(eventRoot, 'eventRoot') !== '') {
         throw new EventError('EVENT_INVALID', 'eventRoot須為非空字串')
     }
     for (let [k, v] of [['nodePath', nodePath], ['scriptPath', scriptPath], ['eventRoot', eventRoot], ['owner', owner]]) {
-        if (v !== undefined && (!isPathStr(v) || /["`$%\p{Cc}]/u.test(v))) {
+        if (v !== undefined && (chkPath(v, k) !== '' || /["`$%\p{Cc}]/u.test(v))) {
             throw new EventError('EVENT_INVALID', `${k}須為非空路徑, 且不得含雙引號、反引號、$、%與控制字元(hook命令以雙引號包住路徑)`)
         }
     }
     let timeoutMin = Math.max(1, Math.floor(timeoutSec / 60) - 1)
-    let parts = [`"${toFwd(nodePath)}"`, `"${toFwd(scriptPath)}"`, '--target', target, '--hook', '--timeout-min', String(timeoutMin), '--remind-min', String(remindMin)]
+    let parts = [`"${toFwd(nodePath)}"`, `"${toFwd(scriptPath)}"`, '--target', target, '--hook', '--timeout-min', String(timeoutMin), '--remind-min', String(Number(remindMin))]
     if (port !== undefined) {
-        parts.push('--port', String(port))
+        parts.push('--port', String(Number(port)))
     }
     if (eventRoot !== undefined) {
         parts.push('--event-root', `"${toFwd(eventRoot)}"`)
