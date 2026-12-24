@@ -65,13 +65,14 @@ let SESSION_HINT = getSessionHint()
 let START = (src, from, to, ver = '9.8.7') => `切換開始: 來源=${src}, ${from} -> ${to}, Claude Code版本=${ver}`
 let LOCKED = '取得Claude Code之鎖: 成功'
 let S1 = '步驟1 寫回使用中帳號至槽位'
-let S2 = '步驟2 寫入目標憑證'
-let S3 = '步驟3 備份並替換全域設定之oauthAccount'
-let S4 = '步驟4 回讀核對'
+let S2 = '步驟2 備份全域設定並產生新內容'
+let S3 = '步驟3 寫入目標憑證'
+let S4 = '步驟4 寫入全域設定之oauthAccount'
+let S5 = '步驟5 回讀核對'
 
 
 let OK_LINES = (src, from = 'a@x.com', to = 'b@x.com', ver = '9.8.7') => [
-    START(src, from, to, ver), LOCKED, `${S1}: 成功(${from})`, `${S2}: 成功`, `${S3}: 成功`, `${S4}: 成功`, `切換結束: 已切換 ${from} -> ${to}`, SESSION_HINT,
+    START(src, from, to, ver), LOCKED, `${S1}: 成功(${from})`, `${S2}: 成功`, `${S3}: 成功`, `${S4}: 成功`, `${S5}: 成功`, `切換結束: 已切換 ${from} -> ${to}`, SESSION_HINT,
 ]
 
 
@@ -151,7 +152,7 @@ describe('unit-switchLog', function() {
 
     describe('one switch, every step on its own line', function() {
 
-        it('a successful switch: the default file <slotsRoot>/_switch.log, start line, lock, steps 1 to 4, result and the hint', async function() {
+        it('a successful switch: the default file <slotsRoot>/_switch.log, start line, lock, steps 1 to 5, result and the hint', async function() {
             let t0 = fmtTime(Date.now())
             let r = await switchClaude('B@X.com', base())
             let t1 = fmtTime(Date.now())
@@ -163,7 +164,7 @@ describe('unit-switchLog', function() {
             }
         })
 
-        it('switching to the active account: one reason line, no steps 2 to 4, no hint', async function() {
+        it('switching to the active account: one reason line, no steps 2 to 5, no hint', async function() {
             let r = await switchClaude('a@x.com', base())
             assert.strict.equal(r.already, true)
             assert.strict.deepEqual(readLog(), [START('程式庫呼叫', 'a@x.com', 'a@x.com'), LOCKED, `${S1}: 成功(a@x.com)`, '切換結束: 未切換(目前已是 a@x.com, 其最新憑證已同步至槽位)'])
@@ -209,15 +210,15 @@ describe('unit-switchLog', function() {
             await switchClaude('b@x.com', base())
             assert.strict.deepEqual(readLog(), [
                 START('程式庫呼叫', '(未辨識)', 'b@x.com'), LOCKED, `${S1}: 略過(無使用中憑證)`, '警告: no live credentials, nothing saved before switching',
-                `${S2}: 成功`, `${S3}: 成功`, `${S4}: 成功`, '切換結束: 已切換 (無) -> b@x.com', SESSION_HINT,
+                `${S2}: 成功`, `${S3}: 成功`, `${S4}: 成功`, `${S5}: 成功`, '切換結束: 已切換 (無) -> b@x.com', SESSION_HINT,
             ])
         })
 
-        it('no global config: step 3 is skipped with its warning', async function() {
+        it('no global config: steps 2 and 4 are skipped, with one warning', async function() {
             fs.rmSync(fx.opt.globalConfigPath)
             await switchClaude('b@x.com', base())
             let lines = readLog()
-            assert.strict.deepEqual(lines.slice(4, 6), [`${S3}: 略過(找不到全域設定)`, '警告: global config not found, oauthAccount not written'])
+            assert.strict.deepEqual(lines.slice(3, 8), [`${S2}: 略過(找不到全域設定)`, `${S3}: 成功`, `${S4}: 略過(找不到全域設定)`, '警告: global config not found, oauthAccount not written', `${S5}: 成功`])
             assert.strict.equal(lines.at(-1), SESSION_HINT)
         })
 
@@ -247,7 +248,7 @@ describe('unit-switchLog', function() {
             assert.strict.deepEqual(readLog(), [START('程式庫呼叫', '(未辨識)', 'b@x.com'), '取得鎖: 失敗 (Error) can not create lock .oauth_refresh.lock (code ENOENT)', '切換結束: 失敗'])
         })
 
-        it('writing the target credentials fails: the step 2 failure line carries the system error code', async function() {
+        it('writing the target credentials fails: the step 3 failure line carries the system error code', async function() {
             let cp0 = path.join(fx.opt.configDir, '.credentials.json')
             patch(fs, 'renameSync', (real) => (a, b) => {
                 if (path.resolve(b) === path.resolve(cp0)) {
@@ -256,7 +257,7 @@ describe('unit-switchLog', function() {
                 return real(a, b)
             })
             await assert.rejects(switchClaude('b@x.com', base()), { message: 'can not write .credentials.json: operation failed (code EPERM)' })
-            assert.strict.deepEqual(readLog().slice(-2), [`${S2}: 失敗 (Error EPERM)`, '切換結束: 失敗'])
+            assert.strict.deepEqual(readLog().slice(-3), [`${S2}: 成功`, `${S3}: 失敗 (Error EPERM)`, '切換結束: 失敗'])
         })
 
         it('a target file held for a moment: the write is retried up to 10 times and then succeeds; one more failure gives up', async function() {
@@ -277,7 +278,7 @@ describe('unit-switchLog', function() {
             assert.strict.deepEqual([fs.readFileSync(fp, 'utf8'), n], ['x', 11])
         })
 
-        it('writing the global config fails: step 2 stays logged as done, the step 3 failure line follows', async function() {
+        it('writing the global config fails: step 3 stays logged as done, then the step 4 failure line and the line that the credentials were restored', async function() {
             let gp = path.resolve(fx.opt.globalConfigPath)
             patch(fs, 'renameSync', (real) => (a, b) => {
                 if (path.resolve(b) === gp) {
@@ -286,10 +287,10 @@ describe('unit-switchLog', function() {
                 return real(a, b)
             })
             await assert.rejects(switchClaude('b@x.com', base()), { message: `can not write ${path.basename(gp)}: operation failed (code EPERM)` })
-            assert.strict.deepEqual(readLog().slice(-3), [`${S2}: 成功`, `${S3}: 失敗 (Error EPERM)`, '切換結束: 失敗'])
+            assert.strict.deepEqual(readLog().slice(-4), [`${S3}: 成功`, `${S4}: 失敗 (Error EPERM)`, '還原使用中憑證: 成功(已還原為切換前之內容)', '切換結束: 失敗'])
         })
 
-        it('reading back gives another account: the step 4 failure line', async function() {
+        it('reading back gives another account: the step 5 failure line', async function() {
             let cp0 = path.resolve(fx.opt.configDir, '.credentials.json')
             let old = fs.readFileSync(cp0, 'utf8')
             let written = false
@@ -306,17 +307,18 @@ describe('unit-switchLog', function() {
                 return real(fp, ...a)
             })
             await assert.rejects(switchClaude('b@x.com', base()), /verify failed/)
-            assert.strict.deepEqual(readLog().slice(-2), [`${S4}: 失敗 (Error)`, '切換結束: 失敗'])
+            assert.strict.deepEqual(readLog().slice(-2), [`${S5}: 失敗 (Error)`, '切換結束: 失敗'])
         })
 
-        it('locks taken over while held: the warning names them all, in the result and in the log', async function() {
+        it('locks taken over after the last write: the warning names them all, in the result and in the log', async function() {
             let lockDirs = ['.oauth_refresh.lock', '.storage-write.lock'].map((n) => path.join(fx.opt.configDir, n))
             let cp0 = path.resolve(fx.opt.configDir, '.credentials.json')
+            let gp = path.resolve(fx.opt.globalConfigPath)
             let broken = false
             patch(globalThis, 'setInterval', (real) => (fn, ms, ...a) => real(fn, ms === 5000 ? 10 : ms, ...a))
             patch(fs, 'renameSync', (real) => (a, b) => {
                 real(a, b)
-                if (path.resolve(b) === cp0) {
+                if (path.resolve(b) === gp) {
                     let past = new Date(Date.now() - 60000)
                     for (let d of lockDirs) {
                         fs.utimesSync(d, past, past) //他方接手
@@ -366,7 +368,7 @@ describe('unit-switchLog', function() {
                 fs.rmSync(logPath(), { force: true })
                 fx.resetLive('a')
                 await switchClaude('b@x.com', base({ switchLog: v }))
-                assert.strict.equal(readLog().length, 8, `switchLog=${String(v)}`)
+                assert.strict.equal(readLog().length, 9, `switchLog=${String(v)}`)
             }
         })
 
@@ -702,6 +704,7 @@ describe('unit-switchLog', function() {
             assert.strict.equal(errBrief(new Error('can not create lock .oauth_refresh.lock (code EPERM)')), '(Error) can not create lock .oauth_refresh.lock (code EPERM)')
             assert.strict.equal(errBrief(new Error('can not stat lock x.lock (code EPERM)')), '(Error) can not stat lock x.lock (code EPERM)')
             assert.strict.equal(errBrief(new Error('can not remove stale lock x.lock (code EPERM)')), '(Error) can not remove stale lock x.lock (code EPERM)')
+            assert.strict.equal(errBrief(Object.assign(new Error('lock lost: .claude.json.lock'), { code: 'LOCK_LOST' })), '(Error) lock lost: .claude.json.lock')
             assert.strict.equal(errBrief(new Error('lock busy: a\nSENTINEL')), '(Error)')
             assert.strict.equal(errBrief(new Error('other can not create lock x')), '(Error)')
             assert.strict.equal(errBrief(null), '(null)')

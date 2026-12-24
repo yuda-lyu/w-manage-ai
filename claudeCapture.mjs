@@ -9,6 +9,9 @@ let { captureClaude } = WManageAi
 try {
     let r = await captureClaude()
     console.log(`已存入槽位: ${r.email}(方案: ${r.info.subscriptionType || '(未知)'})`)
+    for (let w of r.warnings) {
+        console.log(`注意: ${w}`)
+    }
 }
 catch (err) {
     console.error(`收錄失敗: ${err.message}`)

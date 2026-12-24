@@ -63,7 +63,7 @@ function safeEmail(v) {
 function errBrief(err) {
     let brief = getDiagBriefErr(err, { format: 'text' })
     let msg = err !== null && typeof err === 'object' && isestr(err.message) ? err.message : ''
-    let lock = /^(?:lock busy: |can not (?:create|stat|remove stale) lock )[^\r\n]*$/.test(msg) ? ` ${msg}` : ''
+    let lock = /^(?:lock busy: |lock lost: |can not (?:create|stat|remove stale) lock )[^\r\n]*$/.test(msg) ? ` ${msg}` : ''
     return `${brief}${lock}`
 }
 
@@ -122,7 +122,7 @@ function appendSwitchNote(switchLog, slotsRoot, msg) {
  * 關閉時(switchLog為false)各方法皆為空操作, 且不取版本、不預讀使用中帳號.
  *
  * @param {Object} o 輸入{ opt, slotsRoot, to, funFrom }, opt為readSwitchLogOpt之結果, funFrom為取目前使用中帳號email之async函數(拋錯時記'?')
- * @returns {Promise} 回傳Promise, resolve為{ write(msg), failure(step, err), errorCode() }, errorCode回傳寫入失敗之代碼(未失敗為'')
+ * @returns {Promise} 回傳Promise, resolve為{ write(msg), failure(step, err, note), errorCode() }, failure之note為失敗後處置之說明(未給者不寫該行), errorCode回傳寫入失敗之代碼(未失敗為'')
  */
 async function openSwitchLog({ opt, slotsRoot, to, funFrom }) {
     let { switchLog, trigger, claudeExe } = opt
@@ -151,8 +151,11 @@ async function openSwitchLog({ opt, slotsRoot, to, funFrom }) {
     }
     return {
         write,
-        failure: (step, err) => {
+        failure: (step, err, note = '') => {
             write(`${step}: 失敗 ${errBrief(err)}`)
+            if (note !== '') {
+                write(note)
+            }
             write('切換結束: 失敗')
         },
         errorCode: () => code,

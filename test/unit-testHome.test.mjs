@@ -3,12 +3,35 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import assert from 'assert'
-import { fileURLToPath } from 'url'
+import { spawnSync } from 'child_process'
+import { fileURLToPath, pathToFileURL } from 'url'
 import { getEventPaths } from '../src/eventCommon.mjs'
 import { getClaudePaths } from '../src/claudePaths.mjs'
 
 
 let testDir = path.dirname(fileURLToPath(import.meta.url))
+
+//loadTestHome, 於子行程載入testHome.mjs, 其真實家目錄以fakeHome代替(不倚賴本機之家目錄與已安裝之程式); 回傳{ PATH: 載入後之PATH, seen: 期間傳給fs各函數之路徑 }
+let loadTestHome = (fakeHome, dirs) => {
+    let code = `
+        import fs from 'fs'
+        import os from 'os'
+        os.userInfo = () => ({ homedir: ${JSON.stringify(fakeHome)} })
+        let seen = []
+        for (let k of Object.keys(fs).filter((k) => /^[a-z]/.test(k) && typeof fs[k] === 'function')) {
+            let real = fs[k]
+            fs[k] = function(...a) {
+                seen.push(String(a[0]))
+                return Reflect.apply(real, this, a)
+            }
+        }
+        await import(${JSON.stringify(pathToFileURL(path.join(testDir, 'tools', 'testHome.mjs')).href)})
+        console.log(JSON.stringify({ PATH: process.env.PATH, seen }))
+    `
+    let r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', windowsHide: true, env: { ...process.env, PATH: dirs.join(path.delimiter) } })
+    assert.strictEqual(r.status, 0, r.stderr)
+    return JSON.parse(r.stdout)
+}
 
 //under, p是否在dir之內(不分大小寫, Windows路徑)
 let under = (p, dir) => path.resolve(p).toLowerCase().startsWith(`${path.resolve(dir).toLowerCase()}${path.sep}`)
@@ -36,6 +59,42 @@ describe('測試行程之家目錄防護', () => {
         }
     })
 
+    it('APPDATA與LOCALAPPDATA皆在假家目錄內; 載入後之PATH不含有claude執行檔之資料夾, 其餘資料夾照留', () => {
+        for (let k of ['APPDATA', 'LOCALAPPDATA']) {
+            assert.ok(under(process.env[k], testHome), k)
+        }
+        //於子行程驗證: PATH先放入有claude之夾, 不倚賴本機是否已安裝
+        let dirs = ['claude', 'claude.exe', 'claude.cmd', 'other.exe'].map((n) => {
+            let d = path.join(testHome, `bin-${n}`)
+            fs.mkdirSync(d, { recursive: true })
+            fs.writeFileSync(path.join(d, n), '')
+            return d
+        })
+        assert.strictEqual(loadTestHome(path.join(testHome, 'nobody'), dirs).PATH, dirs[3])
+    })
+
+    it('PATH內位於真實家目錄之下之項目(不論有無claude)只以路徑比對移除, 不列出亦不讀取其內容; 名稱相近之他資料夾照留', () => {
+        let fakeHome = path.join(testHome, 'real-user')
+        let mk = (...a) => {
+            let d = path.join(testHome, ...a)
+            fs.mkdirSync(d, { recursive: true })
+            return d
+        }
+        let inside = [mk('real-user', '.local', 'bin'), mk('real-user', 'AppData', 'Roaming', 'npm'), mk('real-user')]
+        let outside = [mk('real-user-2', 'bin'), mk('..real', 'bin'), testHome]
+        fs.writeFileSync(path.join(inside[0], 'claude.exe'), '')
+        let dirs = [...inside, ...outside, `${inside[1]}${path.sep}`]
+        if (process.platform === 'win32') {
+            dirs.push(inside[0].toUpperCase(), `"${inside[1]}"`)
+        }
+        let r = loadTestHome(fakeHome, dirs)
+        assert.strictEqual(r.PATH, outside.join(path.delimiter))
+        let touched = r.seen.map((p) => p.replace(/"/g, '')).filter((p) => under(p, fakeHome) || path.resolve(p).toLowerCase() === fakeHome.toLowerCase())
+        assert.deepStrictEqual(touched, [])
+        //對照: 其餘資料夾確有列出(記錄有效)
+        assert.deepStrictEqual(outside.filter((d) => !r.seen.includes(d)), [])
+    })
+
     it('每個test/*.test.mjs之第一個import皆為./tools/testHome.mjs', () => {
         //自我檢查: 判定式對「先載入受測模組」之寫法須認出
         assert.strictEqual(firstImportSource(`import fs from 'fs'\nimport './tools/testHome.mjs'\n`), 'fs')
@@ -44,5 +103,13 @@ describe('測試行程之家目錄防護', () => {
         assert.ok(files.length >= 15, `測試檔數${files.length}`)
         let bad = files.filter((f) => firstImportSource(fs.readFileSync(path.join(testDir, f), 'utf8')) !== './tools/testHome.mjs')
         assert.deepStrictEqual(bad, [])
+    })
+
+    it('測試檔與工具不用系統暫存夾(暫存一律放test/_tmp)', () => {
+        let usesTemp = (src) => /\btmpdir\s*\(/.test(src)
+        assert.strictEqual(usesTemp(['os.tmpdir', '()'].join('')), true)
+        let files = [testDir, path.join(testDir, 'tools')].flatMap((d) => fs.readdirSync(d).filter((f) => f.endsWith('.mjs')).map((f) => path.join(d, f)))
+        assert.ok(files.length >= 20, `檔數${files.length}`)
+        assert.deepStrictEqual(files.filter((f) => usesTemp(fs.readFileSync(f, 'utf8'))).map((f) => path.basename(f)), [])
     })
 })

@@ -110,16 +110,31 @@ function slotDirOf(slotsRoot, email) {
 }
 
 
+//readSlotFile, 讀取槽位內之一檔, 內容須為JSON物件(null、陣列、字串等同毀損), 檔案不存在為null; 失敗時拋出之Error另帶file為檔名
+async function readSlotFile(slotDir, file) {
+    try {
+        let r = await readJsonFile(path.join(slotDir, file))
+        if (r !== null && !isobj(r.json)) {
+            throw new Error(`invalid ${file}: must be a JSON object`)
+        }
+        return r
+    }
+    catch (err) {
+        throw Object.assign(err, { file })
+    }
+}
+
+
 /**
  * 讀取槽位
  *
  * @param {String} slotDir 輸入槽位資料夾
- * @returns {Promise} 回傳Promise, resolve為{ email, credText, cred, oauthAccount, meta }, 槽位不存在或不完整時resolve為null
+ * @returns {Promise} 回傳Promise, resolve為{ email, credText, cred, oauthAccount, meta }, 槽位不存在或不完整時resolve為null; 任一檔讀不到、不是合法JSON或內容不是物件者reject為Error(訊息固定, 只帶檔名), 另帶file為檔名
  */
 async function readSlot(slotDir) {
-    let c = await readJsonFile(path.join(slotDir, '.credentials.json'))
-    let g = await readJsonFile(path.join(slotDir, '.claude.json'))
-    let m = await readJsonFile(path.join(slotDir, 'meta.json'))
+    let c = await readSlotFile(slotDir, '.credentials.json')
+    let g = await readSlotFile(slotDir, '.claude.json')
+    let m = await readSlotFile(slotDir, 'meta.json')
     if (!c || !g || !isobj(g.json.oauthAccount)) {
         return null
     }

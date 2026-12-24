@@ -146,14 +146,15 @@ describe('unit-claudeActive', function() {
 
     it('claudeRotate判斷之後候選槽位才被標記可能過期: 改試下一個, 不以錯誤結束', async () => {
         let mark = () => fs.writeFileSync(path.join(fx.opt.slotsRoot, 'b@x.com', 'meta.json'), JSON.stringify({ email: 'b@x.com', stale: true }))
-        let r = await rotateClaude({ ...fx.opt, funGetQuota: fx.quota({
+        let funGetQuota = fx.quota({
             a: [win(100)],
             b: () => {
                 mark()
                 return { ok: true, windows: [win(1)] }
             },
             c: [win(2)],
-        }) })
+        })
+        let r = await rotateClaude({ ...fx.opt, funGetQuota })
         assert.strictEqual(r.action, 'switched', JSON.stringify(r))
         assert.strictEqual(r.to, 'c@x.com')
         assert.strictEqual(fx.liveUuid(), 'uuid-c')
@@ -370,14 +371,15 @@ describe('unit-claudeActive', function() {
 
     it('claudeRotate切換時鎖內失敗非過期者照實拋出, 不改試下一個', async () => {
         let broke = () => fs.writeFileSync(path.join(fx.opt.slotsRoot, 'b@x.com', '.credentials.json'), '{}')
-        await assert.rejects(() => rotateClaude({ ...fx.opt, funGetQuota: fx.quota({
+        let funGetQuota = fx.quota({
             a: [win(100)],
             b: () => {
                 broke()
                 return { ok: true, windows: [win(1)] }
             },
             c: [win(2)],
-        }) }), /invalid credentials/)
+        })
+        await assert.rejects(() => rotateClaude({ ...fx.opt, funGetQuota }), /invalid credentials/)
         assert.strictEqual(fx.liveUuid(), 'uuid-a')
     })
 
@@ -409,7 +411,7 @@ describe('unit-claudeActive', function() {
         it('claudeSwitch.mjs: 依2026-12-18實測之說明, 並印出本行程所見之CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG值', async () => {
             let on = await hintOf({ CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1' })
             assert.ok(on.includes('本行程所見 CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1'), on)
-            for (let s of ['新帳號接續', '帳號選單', 'Exit', 'Change login', 'Copy', "Continue and don't ask again", '--allow-account-switch', 'claude -p']) {
+            for (let s of ['新帳號接續', '帳號選單', 'Exit', 'Change login', 'Copy', 'Continue and don\'t ask again', '--allow-account-switch', 'claude -p']) {
                 assert.ok(on.includes(s), `${s}: ${on}`)
             }
             for (let s of ['2.1.346', '2.1.347', '/fork', '不能接續']) {

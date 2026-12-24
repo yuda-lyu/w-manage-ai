@@ -7,12 +7,14 @@ import { spawn, spawnSync } from 'child_process'
 import WManageAi from '../src/WManageAi.mjs'
 import { getClaudePaths } from '../src/claudePaths.mjs'
 import { registerWatch, readWatchFile } from '../src/claudeWatch.mjs'
+import { countUsable } from '../src/claudeMulti.mjs'
 import { EXIT, fmtTime, appendLog, makeEmit, parseFlags, toNum, toInt, singleHelp } from '../src/cliCommon.mjs'
 import { parseRotateArgs, runRotateCli } from '../src/cliRotate.mjs'
 import { runListCli } from '../src/cliList.mjs'
 import { runSwitchCli } from '../src/cliSwitch.mjs'
 import { getSessionHint } from '../src/claudeSwitchLog.mjs'
-import { win, createFixture, recorder } from './tools/claudeFixture.mjs'
+import { cred, win, createFixture, recorder } from './tools/claudeFixture.mjs'
+import { sysErr } from './tools/faultFixture.mjs'
 
 
 let { stopWatchClaude } = WManageAi
@@ -43,6 +45,25 @@ async function runRot(args, table, o = {}) {
 let tab = (a, b, c) => ({ a: [win(a)], b: [win(b)], c: [win(c)] })
 
 let singleLines = (n) => singleHelp(n)
+
+//cutSwitch, 由套件自身造出未完成之切換(憑證已換為b, 全域設定仍為a): 寫入全域設定失敗, 且還原憑證亦失敗; 回傳標記之路徑
+async function cutSwitch() {
+    let real = fs.renameSync
+    let n = 0
+    fs.renameSync = (a, b) => {
+        if (path.resolve(b) === p.globalConfigPath || (path.resolve(b) === p.credPath && ++n > 1)) {
+            throw sysErr('ENOSPC')
+        }
+        return real(a, b)
+    }
+    try {
+        await assert.rejects(WManageAi.switchClaude('b@x.com', fx.opt), { code: 'SWITCH_INCOMPLETE' })
+    }
+    finally {
+        fs.renameSync = real
+    }
+    return path.join(p.slotsRoot, fs.readdirSync(p.slotsRoot).find((x) => x.startsWith('_switching-')))
+}
 
 
 describe('unit-cliClaude', function() {
@@ -331,6 +352,13 @@ describe('unit-cliClaude', function() {
             assert.strict.equal(fx.liveUuid(), 'uuid-z')
         })
 
+        it('the last switch did not finish: exit 1, the text says what to do, nothing queried, nothing changed', async function() {
+            let marker = await cutSwitch()
+            let r = await runRot([], tab(100, 1, 1))
+            assert.strict.deepEqual([r.code, r.lines], [1, ['前一次切換未完成, 不動作(以 node claudeSwitch.mjs <email> 切換至任一帳號即可處置): the last switch did not finish, switch to an account by hand to finish it']])
+            assert.strict.deepEqual([fx.calls, fs.existsSync(marker)], [[], true])
+        })
+
         it('no active account at all: exit 0, the text names none, nothing changed', async function() {
             fs.rmSync(path.join(fx.opt.configDir, '.credentials.json'))
             let r = await runRot([], tab(100, 0, 0))
@@ -513,6 +541,30 @@ describe('unit-cliClaude', function() {
             assert.ok(r.lines.filter((s) => s === '未達門檻, 續用 a@x.com(10% / 99.5%)').length >= 3, r.lines.join('\n'))
             assert.strict.equal(r.lines.at(-1), '監看已停止: 手動停止')
             assert.ok(!fs.existsSync(fpWatch()))
+        })
+
+        it('the last switch did not finish: printed once while the state lasts, not at every check; later results are printed as usual', async function() {
+            let marker = await cutSwitch()
+            let rec = recorder()
+            let h = null
+            let lines = []
+            let onStart = (x) => {
+                h = x
+            }
+            let pm = runRot(['--interval', '1'], tab(1, 1, 1), { extra: { intervalMs: 5, onTrace: rec.onTrace }, out: (s) => lines.push(strip(s)), onStart })
+            try {
+                await rec.waitFor((e) => e.type === 'result' && e.n >= 3 && e.action === 'switch-incomplete', '3 rounds')
+                assert.strict.equal(lines.filter((s) => s.startsWith('前一次切換未完成')).length, 1)
+                fs.rmSync(marker)
+                fx.resetLive('a')
+                await rec.waitFor((e) => e.type === 'result' && e.action === 'keep', 'keep')
+            }
+            finally {
+                h.stop() //斷言失敗時亦停止, 否則測試行程不結束
+                await pm
+            }
+            assert.strict.equal(lines.filter((s) => s.startsWith('前一次切換未完成')).length, 1)
+            assert.ok(lines.some((s) => s.startsWith('未達門檻')), lines.join('\n'))
         })
 
         it('the registry holds the command line settings while running (always a singleton)', async function() {
@@ -853,6 +905,51 @@ describe('unit-cliClaude', function() {
             assert.strict.equal(fx.liveUuid(), 'uuid-a')
         })
 
+        it('an unfinished switch and only one usable account: the given switch still runs and settles it (any target); no email still gives the usage', async function() {
+            for (let to of ['b', 'c']) {
+                fx.resetLive('a')
+                for (let n of ['a', 'b', 'c']) {
+                    fx.putSlot(n)
+                }
+                let marker = await cutSwitch()
+                if (to === 'b') {
+                    //只有目標帳號b可用: 其餘之登入已過期
+                    fx.putSlot('a', { refreshTokenExpiresAt: Date.now() - 1000 })
+                    fx.putSlot('c', { refreshTokenExpiresAt: Date.now() - 1000 })
+                }
+                else {
+                    //使用中之b沒有槽位, 只有c可用: 切換因認不出使用中者或目標無效而失敗時, 說明其原因
+                    fx.putSlot('a', { refreshTokenExpiresAt: Date.now() - 1000 })
+                    fs.rmSync(path.join(p.slotsRoot, 'b@x.com'), { recursive: true })
+                }
+                assert.strict.equal(countUsable(await WManageAi.listClaude(fx.opt)), 1, to)
+
+                let usage = await runSw([])
+                assert.strict.deepEqual([usage.code, usage.errs, fs.existsSync(marker)], [1, ['用法: node claudeSwitch.mjs <email>'], true], to)
+
+                let r = await runSw([`${to}@x.com`])
+                if (to === 'b') {
+                    assert.strict.deepEqual([r.code, r.errs, fs.existsSync(marker), fx.liveUuid()], [0, [], false, 'uuid-b'])
+                    assert.strict.deepEqual(r.out, ['目前已是 b@x.com, 未切換(已同步其最新憑證至槽位)', '注意: global config oauthAccount was not the active account, rewritten'])
+                    //了結之後帳號數之限制照舊
+                    assert.strict.equal((await runSw(['a@x.com'])).code, 4)
+                }
+                else {
+                    assert.strict.deepEqual([r.code, r.out, r.errs], [1, [], ['切換失敗(c@x.com): can not identify the live account, refuse to overwrite it; run capture or login first']])
+                }
+            }
+        })
+
+        it('a marker that can not be read and only one usable account: exit 1 with what to do about it, not the help', async function() {
+            let marker = await cutSwitch()
+            fs.writeFileSync(marker, '{')
+            fs.rmSync(path.join(p.slotsRoot, 'c@x.com'), { recursive: true })
+            fx.putSlot('a', { refreshTokenExpiresAt: Date.now() - 1000 })
+            let r = await runSw(['b@x.com'])
+            assert.strict.deepEqual([r.code, r.out, r.errs.length], [1, [], 1])
+            assert.ok(r.errs[0].startsWith(`切換失敗(b@x.com): the record of an unfinished switch (${path.basename(marker)}) can not be read: `), r.errs[0])
+        })
+
         it('switching to the active account: exit 0, already', async function() {
             let r = await runSw(['a@x.com'])
             assert.strict.equal(r.code, 0)
@@ -867,6 +964,31 @@ describe('unit-cliClaude', function() {
             assert.strict.deepEqual(r.out, singleLines(1))
             assert.strict.equal(fx.liveUuid(), 'uuid-a')
             assert.strict.deepEqual(r.errs, [])
+        })
+
+        it('a switch that fails after a warning: exit 1 with the reason, then the warning', async function() {
+            for (let n of ['a', 'b', 'c']) {
+                fx.putSlot(n, { accountUuid: undefined })
+            }
+            await cutSwitch()
+            fs.writeFileSync(p.credPath, cred('b9', { accountUuid: undefined }))
+            let real = fs.renameSync
+            fs.renameSync = (a, b) => {
+                if (path.resolve(b) === p.globalConfigPath) {
+                    throw sysErr('ENOSPC')
+                }
+                return real(a, b)
+            }
+            let r = null
+            try {
+                r = await runSw(['c@x.com'])
+            }
+            finally {
+                fs.renameSync = real
+            }
+            assert.strict.deepEqual([r.code, r.out, r.errs.length], [1, [], 2])
+            assert.ok(r.errs[0].startsWith('切換失敗(c@x.com): '), r.errs[0])
+            assert.ok(r.errs[1].startsWith('注意: the last switch did not finish '), r.errs[1])
         })
 
         it('a target that is not a slot: exit 1 and the live account is untouched', async function() {
@@ -955,6 +1077,19 @@ describe('unit-cliClaude', function() {
             assert.ok(r.out.includes('本機目前只有 1 個帳號'), r.out)
         })
 
+        it('claudeCapture.mjs: saves the active account; the warnings of the result are printed', async function() {
+            let r1 = cli('claudeCapture.mjs', [])
+            assert.strict.deepEqual([r1.code, r1.out.trim()], [0, '已存入槽位: a@x.com(方案: (未知))'], r1.err)
+            fs.rmSync(path.join(p.slotsRoot, '_active.json'), { force: true })
+            fx.putSlot('b', { accountUuid: undefined })
+            await cutSwitch()
+            fs.writeFileSync(p.credPath, cred('b1', { accountUuid: undefined }))
+            let r2 = cli('claudeCapture.mjs', [])
+            assert.strict.equal(r2.code, 0, r2.err)
+            assert.match(r2.out, /^已存入槽位: b@x\.com\(方案: \(未知\)\)\r?\n注意: the last switch did not finish and /)
+            assert.strict.equal(r2.out.trim().split('\n').length, 2)
+        })
+
         it('claudeList.mjs --help: exit 2', function() {
             let r = cli('claudeList.mjs', ['--help'])
             assert.strict.equal(r.code, 2)
@@ -966,6 +1101,15 @@ describe('unit-cliClaude', function() {
             assert.strict.equal(r.code, 4, r.err)
             assert.ok(r.out.includes('claudeCapture.mjs'), r.out)
             assert.strict.equal(fx.liveUuid(), 'uuid-a')
+        })
+
+        it('claudeSwitch.mjs with an unfinished switch and one usable account: settles it, exit 0', async function() {
+            fx.putSlot('b')
+            let marker = await cutSwitch()
+            fx.putSlot('a', { refreshTokenExpiresAt: Date.now() - 1000 })
+            let r = cli('claudeSwitch.mjs', ['b@x.com'])
+            assert.strict.deepEqual([r.code, fs.existsSync(marker), fx.liveUuid()], [0, false, 'uuid-b'], r.err)
+            assert.ok(r.out.startsWith('目前已是 b@x.com, 未切換'), r.out)
         })
 
         it('claudeSwitch.mjs without an email: exit 1', function() {

@@ -72,6 +72,7 @@ function toText(r, threshold) {
         'quota-error': `查不到 ${r.from} 之額度, 不動作: ${r.reason}`,
         'exhausted': `${r.from} 已達門檻(${used}), 但清單內已無可用帳號`,
         'changed': `判斷期間使用中帳號已被他方切換, 不動作`,
+        'switch-incomplete': `前一次切換未完成, 不動作(以 node claudeSwitch.mjs <email> 切換至任一帳號即可處置): ${r.reason}`,
         'busy': `另一個輪換正在執行, 本次略過`,
         'error': `執行失敗: ${r.reason}${Array.isArray(r.missing) && r.missing.length > 0 ? `(未收錄: ${r.missing.join(', ')})` : ''}`,
     }[r.action]
@@ -107,7 +108,7 @@ function watcherLines(w) {
  *
  * @param {Array} args 輸入命令列參數
  * @param {Object} [env={}] 輸入執行環境: opt為轉傳各函數之設定(slotsRoot、configDir、globalConfigPath、funGetQuota), extra為另轉傳startRotateClaude之設定, out為輸出函數, now為取現在時間之函數, onStart為常駐啟動後以控制代碼呼叫之函數, handleSignals為是否接收SIGINT與SIGTERM並正常停止, env為切換後提示所讀之環境變數(預設process.env)
- * @returns {Promise} 回傳Promise, resolve為離開碼: 0=正常(未達門檻、已切換、不在清單、另一個輪換執行中、已有監看者、監看正常結束); 1=執行失敗、查不到額度、停止請求逾時; 2=參數錯誤; 3=清單內已無可用帳號; 4=本機可用帳號不足2個
+ * @returns {Promise} 回傳Promise, resolve為離開碼: 0=正常(未達門檻、已切換、不在清單、另一個輪換執行中、已有監看者、監看正常結束); 1=執行失敗、查不到額度、前一次切換未完成(只檢查一次時)、停止請求逾時; 2=參數錯誤; 3=清單內已無可用帳號; 4=本機可用帳號不足2個
  */
 async function runRotateCli(args, env = {}) {
     let opt = env.opt ?? {}
@@ -179,7 +180,7 @@ async function runRotateCli(args, env = {}) {
             if (r.action === 'single') {
                 helpSingle(r)
             }
-            return { 'quota-error': EXIT.fail, 'exhausted': EXIT.exhausted, 'single': EXIT.single }[r.action] ?? EXIT.ok
+            return { 'quota-error': EXIT.fail, 'switch-incomplete': EXIT.fail, 'exhausted': EXIT.exhausted, 'single': EXIT.single }[r.action] ?? EXIT.ok
         }
         catch (err) {
             emit(errText(err))
@@ -191,6 +192,7 @@ async function runRotateCli(args, env = {}) {
     let handle = null
     let single = false
     let first = true
+    let shown = '' //上一次印出之未完成切換, 狀態未變者不逐次重複
     try {
         handle = startRotateClaude({
             ...opt,
@@ -202,7 +204,11 @@ async function runRotateCli(args, env = {}) {
             logPath: cfg.log,
             ...(env.extra ?? {}),
             onResult: (r) => {
-                emitResult(r)
+                let text = r.action === 'switch-incomplete' ? toText(r, cfg.threshold) : ''
+                if (text === '' || text !== shown) {
+                    emitResult(r)
+                }
+                shown = text
                 if (first) {
                     first = false
                     if (r.action === 'single') {

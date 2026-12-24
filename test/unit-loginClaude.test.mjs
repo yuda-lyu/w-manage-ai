@@ -87,6 +87,61 @@ describe('unit-loginClaude', function() {
         assert.deepStrictEqual(fs.readdirSync(fx.opt.slotsRoot), ['n@x.com'])
     })
 
+    it('loginClaude: 登入後暫存資料夾內之憑證或帳號資訊內容為null、非物件或缺欄位者, 以固定訊息拒絕並帶staging, 不寫槽位; 槽位原已毀損者登入完成即重建', async function() {
+        let files = {}
+        stubs.stub(childProcess, 'spawn', (exe, args, opt) => {
+            for (let [name, text] of Object.entries(files)) {
+                fs.writeFileSync(path.join(opt.env.CLAUDE_CONFIG_DIR, name), text)
+            }
+            let cp = new EventEmitter()
+            setImmediate(() => cp.emit('exit', 0))
+            return cp
+        })
+        syncBuiltinESMExports()
+        let good = { '.credentials.json': cred('n'), '.claude.json': JSON.stringify({ oauthAccount: profile('n') }) }
+        let login = () => accounts.loginClaude({ slotsRoot: fx.opt.slotsRoot, claudeExe: 'fake-claude-not-existing' })
+        let slot = path.join(fx.opt.slotsRoot, 'n@x.com')
+        for (let [name, message] of [
+            ['.credentials.json', 'login finished but no valid credentials found in staging folder'],
+            ['.claude.json', 'login finished but account profile (oauthAccount) not found in staging folder'],
+        ]) {
+            for (let text of ['null', '[]', '"SENTINEL"', '{}']) {
+                files = { ...good, [name]: text }
+                await assert.rejects(login(), (err) => err.name === 'Error' && err.message === message && path.dirname(err.staging) === path.resolve(fx.opt.slotsRoot), `${name} ${text}`)
+                assert.strictEqual(fs.existsSync(slot), false)
+            }
+        }
+        files = good
+        fs.mkdirSync(slot, { recursive: true })
+        for (let name of ['.credentials.json', '.claude.json', 'meta.json']) {
+            fs.writeFileSync(path.join(slot, name), 'null')
+        }
+        await login()
+        assert.deepStrictEqual((await accounts.listClaude(fx.opt)).map((r) => [r.email, r.switchable, r.unreadable, r.source]), [['n@x.com', true, undefined, 'login']])
+    })
+
+    it('loginClaude: 使用中之全域設定不是一般物件者, 於建立暫存資料夾與起登入行程之前即以固定訊息拒絕', async function() {
+        let spawns = 0
+        stubs.stub(childProcess, 'spawn', () => {
+            spawns++
+            let cp = new EventEmitter()
+            setImmediate(() => cp.emit('exit', 1))
+            return cp
+        })
+        syncBuiltinESMExports()
+        let fp = path.join(testHome, '.claude.json')
+        try {
+            for (let text of ['null', '[]', '"SENTINEL"']) {
+                fs.writeFileSync(fp, text)
+                await assert.rejects(accounts.loginClaude({ slotsRoot: fx.opt.slotsRoot, claudeExe: 'fake-claude-not-existing' }), { message: 'invalid global config: must be a JSON object' }, text)
+            }
+        }
+        finally {
+            fs.rmSync(fp, { force: true })
+        }
+        assert.deepStrictEqual([spawns, fs.existsSync(fx.opt.slotsRoot)], [0, false])
+    })
+
     it('resolveClaudeExe: 未給者取擴充資料夾內版本最新而執行檔存在者, 皆無則為指令名claude; 給了而無效即拒且不回顯該值', function() {
         assert.strictEqual(resolveClaudeExe(), 'claude')
         let ext = path.join(testHome, '.vscode', 'extensions')

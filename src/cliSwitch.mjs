@@ -3,6 +3,7 @@ import fsReadJson from 'wsemi/src/fsReadJson.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
 import WManageAi from './WManageAi.mjs'
 import { countUsable, isSingle } from './claudeMulti.mjs'
+import { readLive, readMarker, isUnfinished } from './claudeOwner.mjs'
 import { EXIT, singleHelp } from './cliCommon.mjs'
 import { getSessionHint } from './claudeSwitchLog.mjs'
 
@@ -10,12 +11,19 @@ import { getSessionHint } from './claudeSwitchLog.mjs'
 let { listClaude, switchClaude, getClaudePaths } = WManageAi
 
 
+//hasUnfinished, 是否有未完成之切換(含標記讀不到者)
+async function hasUnfinished(opt) {
+    let p = getClaudePaths(opt)
+    return isUnfinished(await readMarker(p, await readLive(p)))
+}
+
+
 /**
  * 執行claudeSwitch.mjs(可注入, 供測試); 回傳離開碼
  *
  * @param {Array} args 輸入命令列參數, 第1個為目標email
  * @param {Object} [env={}] 輸入執行環境: opt為轉傳各函數之設定, out與err為輸出函數, observeMs為切換後再看一次全域設定之等待毫秒(預設3000, 0為不看), env為切換後提示所讀之環境變數(預設process.env)
- * @returns {Promise} 回傳Promise, resolve為離開碼: 0=已切換或已是該帳號; 1=用法錯誤或切換失敗; 4=本機可用帳號不足2個(說明後結束, 不切換)
+ * @returns {Promise} 回傳Promise, resolve為離開碼: 0=已切換或已是該帳號; 1=用法錯誤或切換失敗; 4=本機可用帳號不足2個(說明後結束, 不切換; 有未完成之切換者不受此限, 照常執行所指定之切換使其了結)
  */
 async function runSwitchCli(args, env = {}) {
     let opt = env.opt ?? {}
@@ -30,7 +38,7 @@ async function runSwitchCli(args, env = {}) {
     try {
         let rows = await listClaude(opt)
         let usable = countUsable(rows)
-        if (isSingle(usable)) {
+        if (isSingle(usable) && !(await hasUnfinished(opt))) {
             for (let line of singleHelp(usable, rows.length)) {
                 out(line)
             }
@@ -66,6 +74,9 @@ async function runSwitchCli(args, env = {}) {
     }
     catch (e) {
         err(`切換失敗(${email}): ${e.message}`)
+        for (let w of e.warnings ?? []) {
+            err(`注意: ${w}`)
+        }
         return EXIT.fail
     }
 }

@@ -8,10 +8,11 @@ import getTrace from 'wsemi/src/getTrace.mjs'
 import getDiagBriefErr from 'wsemi/src/getDiagBriefErr.mjs'
 import getQuotaClaude from 'w-dispatch-ai/src/quota/getQuotaClaude.mjs'
 import { getClaudePaths } from './claudePaths.mjs'
-import { withDirLocks } from './dirLock.mjs'
+import { withDirLocks, lockNotes } from './dirLock.mjs'
 import { readJsonFile, writeTextAtomic, normEmail, isEmail, slotDirOf, readSlot, getCredInfo } from './claudeStore.mjs'
 import { getActiveClaude, switchClaude, readAllSlots, canSwitchTo, detectExternal } from './claudeAccounts.mjs'
 import { isStale } from './claudeActive.mjs'
+import { readLive, readMarker, isUnfinished } from './claudeOwner.mjs'
 import { getBlocked, getUntil, getUsedMax, getQuota } from './claudeQuota.mjs'
 import { countUsable, isSingle, singleReason } from './claudeMulti.mjs'
 import { readSwitchLogOpt, appendSwitchNote, safeEmail } from './claudeSwitchLog.mjs'
@@ -54,6 +55,7 @@ function parseRotateOpt(opt, fn) {
  * 切換後已開啟之Claude Code session能否接續取決於環境變數CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG(見getSessionHint); 切換之步驟記於切換日誌(見switchClaude).
  * 每次執行先偵測未經本套件之切換(見claudeActive); 槽位標記「可能過期」之候選略過(state為'stale', 不查額度).
  * 候選依清單順序自使用中帳號之下一個起算: 先取已知未達門檻者; 皆無時取額度未知者(其access token已過期, 切換後由Claude Code自行刷新, 下一輪再查); 已知達門檻者於其重置時刻前不再查.
+ * 前一次切換未完成(或其標記讀不到)者, 使用中憑證屬於哪個帳號未定, 不猜測亦不動作(action為'switch-incomplete'); 處置為以switchClaude切換至任一帳號.
  * 清單內(或未給emails時之全部槽位)可用之帳號不足2個即不動作(action為'single'); 可用者為使用中之帳號, 及憑證完整、登入未過期且未標記可能過期之槽位.
  * 各參數皆決定是否改寫使用中之憑證, 給了而無效即reject, 不改用預設.
  *
@@ -64,7 +66,7 @@ function parseRotateOpt(opt, fn) {
  * @param {Function} [opt.funGetQuota=getQuotaClaude] 輸入額度查詢函數, 格式同w-dispatch-ai之getQuotaClaude(email, { configDir }), 回傳Promise之{ ok, email, windows: [{ usedPercent, resetAt, scope }] }, 供測試或外部額度來源注入, 預設getQuotaClaude
  * @param {String|Boolean} [opt.switchLog] 輸入切換日誌之路徑, 給false為關閉, 見switchClaude
  * @param {String} [opt.claudeExe] 輸入claude執行檔, 只供取版本記入切換日誌, 見switchClaude
- * @returns {Promise} 回傳Promise, resolve為{ action, from, to, usedPercent, reason, candidates, warnings }, action為'keep'(未達門檻)、'switched'(已切換)、'single'(可用帳號不足2個, 不動作, reason寫明可用帳號數, 另帶accounts為可用帳號數、slots為清單之帳號數, 未給emails者為全部槽位數)、'not-in-list'(使用中帳號不在清單, 不動作)、'quota-error'(查不到使用中帳號之額度, 不動作)、'exhausted'(清單內無可用帳號)、'changed'(判斷期間使用中帳號已被他方切換, 不動作)或'busy'(另一個輪換正在執行); reject為Error, 槽位缺漏時Error另帶missing為缺漏之email陣列
+ * @returns {Promise} 回傳Promise, resolve為{ action, from, to, usedPercent, reason, candidates, warnings }, action為'keep'(未達門檻)、'switched'(已切換)、'single'(可用帳號不足2個, 不動作, reason寫明可用帳號數, 另帶accounts為可用帳號數、slots為清單之帳號數, 未給emails者為全部槽位數)、'not-in-list'(使用中帳號不在清單, 不動作)、'quota-error'(查不到使用中帳號之額度, 不動作)、'exhausted'(清單內無可用帳號)、'changed'(判斷期間使用中帳號已被他方切換, 不動作)、'switch-incomplete'(前一次切換未完成, 不動作)或'busy'(另一個輪換正在執行); reject為Error, 槽位缺漏時Error另帶missing為缺漏之email陣列
  */
 async function rotateClaude(opt) {
     let cfg = parseRotateOpt(opt, 'rotateClaude')
@@ -72,11 +74,29 @@ async function rotateClaude(opt) {
 }
 
 
+//incomplete, 前一次切換未完成時之結果; name為標記檔名(只在其讀不到時帶入原因)
+let incomplete = (name = '') => ({
+    action: 'switch-incomplete',
+    from: '',
+    to: '',
+    usedPercent: null,
+    reason: name === '' ? 'the last switch did not finish, switch to an account by hand to finish it' : `the record of an unfinished switch (${name}) can not be read, switch to an account by hand to see how to proceed`,
+    candidates: [],
+    warnings: [],
+})
+
+
 async function rotateWith(cfg) {
     let { p } = cfg
 
     //偵測未經本套件之切換(見claudeActive), 須在讀槽位之前, 使候選帶得到「可能過期」標記
     let notes = await detectExternal(p, cfg.switchLog)
+
+    //前一次切換未完成者不動作
+    let marker = await readMarker(p, await readLive(p))
+    if (isUnfinished(marker)) {
+        return { ...incomplete(marker.state === 'bad' ? marker.name : ''), warnings: notes }
+    }
 
     //清單: 未給emails取全部有效槽位(每次重讀), 給了則槽位須先備妥, 缺者一次列出
     let emails = cfg.emails
@@ -138,9 +158,7 @@ async function rotateWith(cfg) {
         throw err
     }
     r.result.warnings.unshift(...notes)
-    if (r.compromised.length > 0) {
-        r.result.warnings.push(`lock taken over while held: ${r.compromised.join(', ')}`)
-    }
+    r.result.warnings.push(...lockNotes(r))
     return r.result
 }
 
@@ -237,6 +255,10 @@ async function core({ p, emails, threshold, includeScoped, funGetQuota, slots, s
         s = await switchClaude(to, { ...po, expectFrom: from, switchLog, claudeExe, trigger })
     }
     catch (err) {
+        //判斷之後才出現未完成之切換者(他方切換中斷)
+        if (err.code === 'SWITCH_PENDING' || err.code === 'SWITCH_MARKER_UNREADABLE') {
+            return { ...incomplete(err.marker), candidates: res.candidates }
+        }
         if (err.code !== 'SLOT_STALE') {
             throw err
         }
@@ -307,6 +329,8 @@ function errResult(err) {
  *
  * 參數同rotateClaude, 於呼叫時解析一次(其後改動opt不影響; emails未給時每次檢查重讀槽位), 給了而無效即同步拋錯、不啟動; 檢查拋錯(如槽位缺漏)不中止計時器, 以action為'error'之結果通知.
  *
+ * 'switch-incomplete'於出現與解除(或原因改變)時各於切換日誌記一行, 不逐次重複.
+ *
  * opt.stopAfterSwitch為true時: 某次檢查為'switched'且目標額度已知未達門檻(reason為空)即自動停止; 換到額度未知之帳號者不停, 待之後某次檢查確認使用中帳號額度已知且未達門檻('keep'), 或再換到已知者, 才停; 'exhausted'等其餘結果不停.
  *
  * opt.singleton為true時(R9): 一台一個監看者. 啟動時讀<slotsRoot>/_watch.json, 其pid仍存活且心跳未逾3倍間隔加60秒者即同步拋錯(Error帶watcher, 為該登錄, 不含權杖), 否則以排他方式登錄自己; 每次檢查與等待期間更新心跳, 更新前核對登錄仍是自己(被接手即停止, reason為'superseded'); 等待期間每stopPollMs毫秒檢查停止請求(見stopWatchClaude), 只回應指名自己者(reason為'requested'); 停止時只刪除仍屬自己之登錄.
@@ -373,6 +397,17 @@ function startRotateClaude(opt) {
         }
     }
 
+    //noteUnfinished, 未完成之切換出現、原因改變或解除時於切換日誌記一行; 'error'與'busy'看不出狀態, 視為未改變
+    let unfinished = ''
+    let noteUnfinished = (r) => {
+        let now = r.action === 'switch-incomplete' ? r.reason : (['error', 'busy'].includes(r.action) ? unfinished : '')
+        if (now === unfinished) {
+            return
+        }
+        unfinished = now
+        appendSwitchNote(cfg.switchLog, cfg.p.slotsRoot, now === '' ? '輪換恢復: 已無未完成之切換' : `輪換暫停: ${now}`)
+    }
+
     //stopReasonOf, stopAfterSwitch之自動停止判定
     let stopReasonOf = (r) => {
         if (!stopAfterSwitch) {
@@ -435,6 +470,7 @@ function startRotateClaude(opt) {
         if (stopped) {
             return
         }
+        noteUnfinished(r)
         if (trace) {
             if (r.action === 'error') {
                 trace('error', { n: k, reason: r.reason })

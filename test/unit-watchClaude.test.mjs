@@ -1001,6 +1001,83 @@ describe('unit-watchClaude', function() {
             assert.ok(!fs.existsSync(dirGuard()))
         })
 
+        //持續得占用類錯誤碼而資料夾並不存在(槽位根不可寫等): 不得空轉, 每次重試之間讓出, 到等候上限以固定訊息拒絕並帶該錯誤碼; 替身之上限只供被破壞之版本結束
+        it('guard: creating the guard keeps failing with a busy code while the folder does not exist: it gives up at the wait limit with a fixed message and the code, sleeping between the attempts', function() {
+            for (let code of ['EPERM', 'EACCES', 'EBUSY']) {
+                let n = 0
+                let undo = patch('mkdirSync', (real) => (f, ...a) => {
+                    if (String(f) === dirGuard() && n++ < 20000) {
+                        throw errOf(code)
+                    }
+                    return real(f, ...a)
+                })
+                let waits = countWaits(() => {
+                    assert.throws(() => registerWatch(p, info, { guardWaitMs: 150 }), { message: `can not create lock _watch.lock (code ${code})` })
+                })
+                undo()
+                assert.ok(n >= 2 && n <= 30, `${code}: ${n} attempts in 150 ms`)
+                assert.strict.equal(waits, n - 1, code)
+                assert.strict.deepEqual([fs.existsSync(dirGuard()), fs.existsSync(fpWatch())], [false, false], code)
+            }
+            //其間恢復者照常取得
+            let n = 0
+            patch('mkdirSync', (real) => (f, ...a) => {
+                if (String(f) === dirGuard() && n++ < 2) {
+                    throw errOf('EPERM')
+                }
+                return real(f, ...a)
+            })
+            let id = registerWatch(p, info)
+            assert.strict.equal(readWatchFile(p).startedAt, id.startedAt)
+            assert.strict.equal(n, 3)
+        })
+
+        it('guard: "exists" on creation and "missing" on the check over and over (a dead link), or a stale guard that is back after every removal: at most 3 retries at once, then it waits and gives up with lock busy at the limit', function() {
+            let old = new Date(Date.now() - 3600000)
+            for (let back of [false, true]) {
+                let n = 0
+                let undo = patch('mkdirSync', (real) => (f, ...a) => {
+                    if (String(f) === dirGuard() && n++ < 2000) {
+                        if (back) {
+                            real(f, { recursive: true })
+                            fs.utimesSync(f, old, old)
+                        }
+                        throw errOf('EEXIST')
+                    }
+                    return real(f, ...a)
+                })
+                let waits = countWaits(() => {
+                    assert.throws(() => registerWatch(p, info, { guardWaitMs: 150 }), { message: 'lock busy: _watch.lock' })
+                })
+                undo()
+                assert.ok(n >= 4 && n <= 40, `${back}: ${n} attempts in 150 ms`)
+                assert.strict.equal(waits, n - 1 - 3, String(back))
+                fs.rmSync(dirGuard(), { recursive: true, force: true })
+            }
+        })
+
+        it('guard: a check or a removal that fails on release is retried and no guard is left; when the check keeps failing the guard is removed only within the stale time (nobody else may have it)', function() {
+            //run, 使釋放時對互斥資料夾之method失敗times次(statSync之第1次為取得後之查詢, 不計); 回傳是否留下互斥
+            let run = (method, times, o = {}) => {
+                let n = method === 'statSync' ? -1 : 0
+                let undo = patch(method, (real) => (f, ...a) => {
+                    if (String(f) === dirGuard() && ++n > 0 && n <= times) {
+                        throw errOf('EPERM')
+                    }
+                    return real(f, ...a)
+                })
+                let id = registerWatch(p, info, o)
+                undo()
+                assert.strict.equal(readWatchFile(p).startedAt, id.startedAt)
+                assert.ok(n >= 2 && n <= 10, `${method}: ${n} calls on release`)
+                let kept = fs.existsSync(dirGuard())
+                fs.rmSync(dirGuard(), { recursive: true, force: true })
+                fs.rmSync(fpWatch())
+                return kept
+            }
+            assert.strict.deepEqual([run('statSync', 1), run('rmSync', 1), run('statSync', Infinity), run('statSync', Infinity, { guardStaleMs: 0 }), run('rmSync', Infinity)], [false, false, false, true, true])
+        })
+
         it('reading the registry: a read error that is not "missing" is retried 3 times with a pause (4 reads) and then thrown with a fixed message and the code', function() {
             fs.mkdirSync(p.slotsRoot, { recursive: true })
             fs.writeFileSync(fpWatch(), JSON.stringify(recOf()))

@@ -7,6 +7,10 @@ import { STALE_REMEDY } from './claudeActive.mjs'
 let { listClaude } = WManageAi
 
 
+//UNREADABLE_REMEDY, 讀不到或格式不合之槽位之處置: 該帳號使用中者收錄即重建, 否則重新登入
+let UNREADABLE_REMEDY = '該槽位內之檔讀不到或格式不合; 該帳號使用中者執行 node claudeCapture.mjs 即重建, 否則請使用者重新登入該帳號(node claudeLogin.mjs <email>)'
+
+
 let usage = '用法: node claudeList.mjs [--quota]'
 
 
@@ -52,9 +56,12 @@ async function runListCli(args, env = {}) {
         for (let r of rs) {
             let at = r.accessTokenExpiresInMin === null ? '?' : (r.accessTokenExpiresInMin > 0 ? `${r.accessTokenExpiresInMin}分後過期` : '已過期(使用時由Claude Code自行刷新)')
             let rt = r.refreshTokenExpiresInDays === null ? '?' : `${r.refreshTokenExpiresInDays}天`
-            out(`${r.active ? '*' : ' '} ${r.email}  ${r.switchable ? '[可切換]' : '[不可切換]'}${r.stale ? '[可能過期]' : ''}  方案:${r.subscriptionType || '?'}  access token:${at}  登入剩:${rt}  來源:${r.source}  存於:${r.savedAt}`)
+            out(`${r.active ? '*' : ' '} ${r.email}  ${r.switchable ? '[可切換]' : '[不可切換]'}${r.stale ? '[可能過期]' : ''}${r.unreadable ? `[讀不到 ${r.unreadable}]` : ''}  方案:${r.subscriptionType || '?'}  access token:${at}  登入剩:${rt}  來源:${r.source}  存於:${r.savedAt}`)
             if (r.stale) {
                 out(`    ${STALE_REMEDY}`)
+            }
+            if (r.unreadable) {
+                out(`    ${UNREADABLE_REMEDY}`)
             }
             if (o['--quota']) {
                 for (let line of quotaLines(r)) {

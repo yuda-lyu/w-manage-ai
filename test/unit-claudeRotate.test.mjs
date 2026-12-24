@@ -1,7 +1,7 @@
 import './tools/testHome.mjs'
 import fs from 'fs'
-import os from 'os'
 import path from 'path'
+import { fileURLToPath } from 'url'
 import assert from 'assert'
 import WManageAi from '../src/WManageAi.mjs'
 import { getBlocked, getUsedMax, pickWindows } from '../src/claudeQuota.mjs'
@@ -12,6 +12,7 @@ let { rotateClaude, switchClaude } = WManageAi
 
 //全程用假憑證與暫存資料夾(明給configDir、globalConfigPath、slotsRoot), 額度以funGetQuota注入, 不連外、不碰真實帳號
 
+let baseDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '_tmp')
 let root = ''
 let opt = null
 let calls = []
@@ -64,7 +65,8 @@ describe('unit-claudeRotate', function() {
     this.timeout(60000)
 
     beforeEach(function() {
-        root = fs.mkdtempSync(path.join(os.tmpdir(), 'wma-rotate-'))
+        fs.mkdirSync(baseDir, { recursive: true })
+        root = fs.mkdtempSync(path.join(baseDir, 'rotate-'))
         opt = { configDir: path.join(root, 'cfg'), globalConfigPath: path.join(root, 'claude.json'), slotsRoot: path.join(root, 'slots') }
         calls = []
         putLive('a')
