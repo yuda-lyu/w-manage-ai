@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    
+    <meta charset="utf-8">
+    <title>cliCredit.mjs - Documentation</title>
+    
+    
+    <script src="scripts/prettify/prettify.js"></script>
+    <script src="scripts/prettify/lang-css.js"></script>
+    <!--[if lt IE 9]>
+      <script src="//html5shiv.googlecode.com/svn/trunk/html5.js"></script>
+    <![endif]-->
+    <link type="text/css" rel="stylesheet" href="styles/prettify.css">
+    <link type="text/css" rel="stylesheet" href="styles/jsdoc.css">
+    <script src="scripts/nav.js" defer></script>
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body>
+
+<input type="checkbox" id="nav-trigger" class="nav-trigger" />
+<label for="nav-trigger" class="navicon-button x">
+  <div class="navicon"></div>
+</label>
+
+<label for="nav-trigger" class="overlay"></label>
+
+<nav >
+    
+    
+    <h2><a href="index.html">Home</a></h2><h3>Namespaces</h3><ul><li><a href="WManageAi.html">WManageAi</a></li><li><a href="WManageAiEvent.html">WManageAiEvent</a></li></ul><h3>Global</h3><ul><li><a href="global.html#accountOf">accountOf</a></li><li><a href="global.html#ackEvent">ackEvent</a></li><li><a href="global.html#ackInbox">ackInbox</a></li><li><a href="global.html#acquireDirLock">acquireDirLock</a></li><li><a href="global.html#acquireSlotsLock">acquireSlotsLock</a></li><li><a href="global.html#acquireTargetLock">acquireTargetLock</a></li><li><a href="global.html#acquireTargetLockHandover">acquireTargetLockHandover</a></li><li><a href="global.html#addClaudeCreditUsage">addClaudeCreditUsage</a></li><li><a href="global.html#appendLine">appendLine</a></li><li><a href="global.html#buildEvent">buildEvent</a></li><li><a href="global.html#buildWatchTaskXml">buildWatchTaskXml</a></li><li><a href="global.html#captureClaude">captureClaude</a></li><li><a href="global.html#chkMinutes">chkMinutes</a></li><li><a href="global.html#cleanDone">cleanDone</a></li><li><a href="global.html#cleanTemps">cleanTemps</a></li><li><a href="global.html#closeTarget">closeTarget</a></li><li><a href="global.html#compareCred">compareCred</a></li><li><a href="global.html#dueEvents">dueEvents</a></li><li><a href="global.html#ensureEventHub">ensureEventHub</a></li><li><a href="global.html#ensureEventToken">ensureEventToken</a></li><li><a href="global.html#estimate">estimate</a></li><li><a href="global.html#eventSend">eventSend</a></li><li><a href="global.html#execTree">execTree</a></li><li><a href="global.html#findOwner">findOwner</a></li><li><a href="global.html#formatHookSummary">formatHookSummary</a></li><li><a href="global.html#getActiveClaude">getActiveClaude</a></li><li><a href="global.html#getClaudePaths">getClaudePaths</a></li><li><a href="global.html#getClaudeVersion">getClaudeVersion</a></li><li><a href="global.html#getCredInfo">getCredInfo</a></li><li><a href="global.html#getEventHookConfig">getEventHookConfig</a></li><li><a href="global.html#getEventPaths">getEventPaths</a></li><li><a href="global.html#getEventPort">getEventPort</a></li><li><a href="global.html#getRenewEnv">getRenewEnv</a></li><li><a href="global.html#getWatchClaude">getWatchClaude</a></li><li><a href="global.html#identifyLive">identifyLive</a></li><li><a href="global.html#isUnsure">isUnsure</a></li><li><a href="global.html#keepClaude">keepClaude</a></li><li><a href="global.html#keepWith">keepWith</a></li><li><a href="global.html#listClaude">listClaude</a></li><li><a href="global.html#listClaudeCredits">listClaudeCredits</a></li><li><a href="global.html#listKeptTimers">listKeptTimers</a></li><li><a href="global.html#listSlotDirs">listSlotDirs</a></li><li><a href="global.html#loginClaude">loginClaude</a></li><li><a href="global.html#normEmail">normEmail</a></li><li><a href="global.html#openReceiver">openReceiver</a></li><li><a href="global.html#openSwitchLog">openSwitchLog</a></li><li><a href="global.html#openTimers">openTimers</a></li><li><a href="global.html#parseAutostartArgs">parseAutostartArgs</a></li><li><a href="global.html#parseCreditArgs">parseCreditArgs</a></li><li><a href="global.html#parseKeepArgs">parseKeepArgs</a></li><li><a href="global.html#parseRotateArgs">parseRotateArgs</a></li><li><a href="global.html#probeHub">probeHub</a></li><li><a href="global.html#readCreditOf">readCreditOf</a></li><li><a href="global.html#readJsonFile">readJsonFile</a></li><li><a href="global.html#readJsonState">readJsonState</a></li><li><a href="global.html#readMarker">readMarker</a></li><li><a href="global.html#readSlot">readSlot</a></li><li><a href="global.html#readTokenState">readTokenState</a></li><li><a href="global.html#recoverSlots">recoverSlots</a></li><li><a href="global.html#registerWatch">registerWatch</a></li><li><a href="global.html#removeClaudeCredit">removeClaudeCredit</a></li><li><a href="global.html#renewSlot">renewSlot</a></li><li><a href="global.html#resolveClaudeExe">resolveClaudeExe</a></li><li><a href="global.html#rotateClaude">rotateClaude</a></li><li><a href="global.html#runAckCli">runAckCli</a></li><li><a href="global.html#runAutostartCli">runAutostartCli</a></li><li><a href="global.html#runCreditCli">runCreditCli</a></li><li><a href="global.html#runHook">runHook</a></li><li><a href="global.html#runHookConfigCli">runHookConfigCli</a></li><li><a href="global.html#runHubCli">runHubCli</a></li><li><a href="global.html#runKeepCli">runKeepCli</a></li><li><a href="global.html#runListCli">runListCli</a></li><li><a href="global.html#runRotateCli">runRotateCli</a></li><li><a href="global.html#runSendCli">runSendCli</a></li><li><a href="global.html#runStreamCli">runStreamCli</a></li><li><a href="global.html#runSwitchCli">runSwitchCli</a></li><li><a href="global.html#runWaitCli">runWaitCli</a></li><li><a href="global.html#seeActive">seeActive</a></li><li><a href="global.html#setClaudeCredit">setClaudeCredit</a></li><li><a href="global.html#settleLive">settleLive</a></li><li><a href="global.html#settleRenew">settleRenew</a></li><li><a href="global.html#startEventHub">startEventHub</a></li><li><a href="global.html#startKeep">startKeep</a></li><li><a href="global.html#startLoop">startLoop</a></li><li><a href="global.html#startRotateClaude">startRotateClaude</a></li><li><a href="global.html#stopWatchClaude">stopWatchClaude</a></li><li><a href="global.html#streamEvent">streamEvent</a></li><li><a href="global.html#stringifyLike">stringifyLike</a></li><li><a href="global.html#switchClaude">switchClaude</a></li><li><a href="global.html#toCredit">toCredit</a></li><li><a href="global.html#toUsage">toUsage</a></li><li><a href="global.html#waitEvent">waitEvent</a></li><li><a href="global.html#withAnswer">withAnswer</a></li><li><a href="global.html#withDirLocks">withDirLocks</a></li><li><a href="global.html#withSlotsLock">withSlotsLock</a></li><li><a href="global.html#writeSlot">writeSlot</a></li><li><a href="global.html#writeTextAtomic">writeTextAtomic</a></li></ul>
+    
+</nav>
+
+<div id="main">
+    
+    <h1 class="page-title">cliCredit.mjs</h1>
+    
+
+    
+
+
+
+    
+    <section>
+        <article>
+            <pre class="prettyprint source linenums"><code>import time2msTZ from 'wsemi/src/time2msTZ.mjs'
+import WManageAi from './WManageAi.mjs'
+import { isEmail } from './claudeStore.mjs'
+import { localZone } from './claudeCredit.mjs'
+import { EXIT, parseFlags, toNum, fmtMinute, creditText } from './cliCommon.mjs'
+
+
+let { getClaudePaths, setClaudeCredit, addClaudeCreditUsage, listClaudeCredits, removeClaudeCredit } = WManageAi
+
+
+let SET_USAGE = '--set &lt;email> --amount &lt;總額> --remaining &lt;剩餘> --reset "YYYY-MM-DD HH:mm"'
+
+
+let usage = `用法: node claudeCredit.mjs [${SET_USAGE}] | --add &lt;email> --usd &lt;金額> | --remove &lt;email>`
+
+
+//PARTNERS, 各動作另須給之參數
+let PARTNERS = { '--set': ['--amount', '--remaining', '--reset'], '--add': ['--usd'], '--remove': [] }
+
+
+//localMs, 本機時區之時刻(YYYY-MM-DD HH:mm, 可另帶秒, 可以T分隔)轉毫秒; 格式不合, 或因夏令時間開始而不存在之時刻為null, 因夏令時間結束而出現兩次者取較早
+function localMs(s) {
+    let m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(:\d{2})?$/.exec(s)
+    if (m === null) {
+        return null
+    }
+    let wall = `${m[1]}T${m[2]}${m[3] ?? ':00'}`
+    let ms = time2msTZ(wall, localZone())
+    return ms === time2msTZ(wall, localZone(), { disambiguation: 'earlier' }) ? ms : null //不存在者, 兩種取法各往後與往前推移
+}
+
+
+/**
+ * 解析claudeCredit.mjs之參數
+ *
+ * @param {Array} args 輸入命令列參數
+ * @param {Number} now 輸入現在時刻毫秒
+ * @returns {Object} 回傳{ action, email, amount, remaining, resetAt, usd }, action為'list'、'set'、'add'或'remove'(只帶該動作所用者); 參數不合者拋錯, 訊息不帶輸入值(不認得之參數除外)
+ */
+function parseCreditArgs(args, now) {
+    let o = parseFlags(args, { values: Object.entries(PARTNERS).flat(2) })
+    let acts = Object.keys(PARTNERS).filter((k) => k in o)
+    if (acts.length > 1) {
+        throw new Error('--set、--add 與 --remove 只能擇一')
+    }
+    for (let [act, keys] of Object.entries(PARTNERS)) {
+        let extra = acts[0] === act ? undefined : keys.find((k) => k in o)
+        if (extra !== undefined) {
+            throw new Error(`${extra} 須配 ${act}`)
+        }
+    }
+    if (acts.length === 0) {
+        return { action: 'list' }
+    }
+    let act = acts[0]
+    if (PARTNERS[act].some((k) => !(k in o))) {
+        throw new Error(`${act} 須另給 ${act === '--set' ? '--amount、--remaining 與 --reset' : '--usd'}`)
+    }
+    let email = o[act]
+    if (!isEmail(email)) {
+        throw new Error(`${act} 之值須為email`)
+    }
+    if (act === '--remove') {
+        return { action: 'remove', email }
+    }
+    if (act === '--add') {
+        let usd = toNum(o['--usd'])
+        if (Number.isNaN(usd)) {
+            throw new Error('--usd 須為不小於0之數字')
+        }
+        return { action: 'add', email, usd }
+    }
+    let amount = toNum(o['--amount'])
+    if (!(amount > 0)) {
+        throw new Error('--amount 須為大於0之數字')
+    }
+    let remaining = toNum(o['--remaining'])
+    if (!(remaining &lt;= amount)) {
+        throw new Error('--remaining 須為0至 --amount 之數字')
+    }
+    let resetAt = localMs(o['--reset'])
+    if (resetAt === null) {
+        throw new Error('--reset 須為本機時區之時刻, 格式 "YYYY-MM-DD HH:mm"')
+    }
+    if (resetAt &lt;= now) {
+        throw new Error('--reset 須晚於現在')
+    }
+    return { action: 'set', email, amount, remaining, resetAt }
+}
+
+
+//ACTIONS, 各動作之執行, 回傳輸出之各行
+let ACTIONS = {
+    set: async ({ email, amount, remaining, resetAt }, opt) => {
+        let r = await setClaudeCredit(email, { amount, remaining, resetAt }, opt)
+        return [`已記下 ${r.email}: 剩 ${r.remaining.toFixed(2)} / ${r.amount} 美元, 重置 ${fmtMinute(r.resetAt)}`]
+    },
+    add: async ({ email, usd }, opt) => {
+        let r = await addClaudeCreditUsage(email, { usd }, opt)
+        return [`已記下 ${r.email} 之花費 ${r.usd} 美元`]
+    },
+    remove: async ({ email }, opt) => {
+        let r = await removeClaudeCredit(email, opt)
+        return [r.removed ? `已移除 ${r.email} 之設定` : `${r.email} 沒有設定, 未變更`]
+    },
+    list: async (o, opt) => {
+        let rows = await listClaudeCredits(opt)
+        if (rows.length === 0) {
+            return [
+                '尚未設定任何帳號之贈送額度',
+                '請以該帳號登入 Console(platform.claude.com)之 Billing 頁, 看其總額、剩餘與重置時刻後, 執行:',
+                `  node claudeCredit.mjs ${SET_USAGE}`,
+            ]
+        }
+        return [
+            ...rows.map((c) => `${c.email}  ${creditText(c)}  依 ${fmtMinute(c.seenAt)} 所見`),
+            '(推算 = 所見之餘額 - 其後記下之花費, 為上限; 確切數字見各帳號之 Console Billing 頁)',
+        ]
+    },
+}
+
+
+/**
+ * 執行claudeCredit.mjs(可注入, 供測試); 回傳離開碼
+ *
+ * @param {Array} args 輸入命令列參數, 見usage
+ * @param {Object} [env={}] 輸入執行環境: opt為轉傳各函數之設定, out與err為輸出函數
+ * @returns {Promise} 回傳Promise, resolve為離開碼: 0=完成(含沒有設定可移除); 1=執行失敗(帳號不明、檔案讀不到或寫不進); 2=參數錯誤
+ */
+async function runCreditCli(args, env = {}) {
+    let out = env.out ?? ((s) => console.log(s))
+    let err = env.err ?? ((s) => console.error(s))
+    let o = null
+    try {
+        o = parseCreditArgs(args, Date.now())
+    }
+    catch (e) {
+        err(`${e.message}\n${usage}`)
+        return EXIT.usage
+    }
+    try {
+        for (let line of await ACTIONS[o.action](o, env.opt)) {
+            out(line)
+        }
+        return EXIT.ok
+    }
+    catch (e) {
+        err(`執行失敗: ${e.message}`)
+        if (e.file) {
+            err(`請修正槽位根目錄(${getClaudePaths(env.opt).slotsRoot})內之 ${e.file}, 或刪除該檔後以 node claudeCredit.mjs --set 依 Billing 頁重新設定`)
+        }
+        return EXIT.fail
+    }
+}
+
+
+export { runCreditCli }
+</code></pre>
+        </article>
+    </section>
+
+
+
+
+    
+    
+</div>
+
+<br class="clear">
+
+<footer>
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sat Dec 26 2026 19:57:38 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+</footer>
+
+<script>prettyPrint();</script>
+<script src="scripts/polyfill.js"></script>
+<script src="scripts/linenumber.js"></script>
+
+
+
+</body>
+</html>

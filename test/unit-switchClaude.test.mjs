@@ -15,7 +15,9 @@ let { switchClaude, listClaude, captureClaude, getActiveClaude, rotateClaude, ge
 let baseDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '_tmp')
 let root = ''
 
-let mkCred = (uuid, tag, rtExpDays = 30) => JSON.stringify({ claudeAiOauth: { accessToken: `fake-at-${tag}`, refreshToken: `fake-rt-${tag}`, expiresAt: Date.now() + 3600000, refreshTokenExpiresAt: Date.now() + rtExpDays * 86400000, scopes: ['a'], subscriptionType: 'max', accountUuid: uuid, organizationUuid: `org-${uuid}` } })
+//期限一律自同一時刻起算: 以呼叫當下起算者, 先寫之檔與後寫之檔差數毫秒, 哪一份較新隨機器快慢而變. tag為帳號與第幾次換新(A0、A1), 同一次登入之換新其登入期限相同, access token逐次晚1分鐘
+let T0 = Date.now()
+let mkCred = (uuid, tag, rtExpDays = 30) => JSON.stringify({ claudeAiOauth: { accessToken: `fake-at-${tag}`, refreshToken: `fake-rt-${tag}`, expiresAt: T0 + 3600000 + (parseInt(tag.slice(1), 10) || 0) * 60000, refreshTokenExpiresAt: T0 + rtExpDays * 86400000, scopes: ['a'], subscriptionType: 'max', accountUuid: uuid, organizationUuid: `org-${uuid}` } })
 let mkOa = (uuid, email) => ({ accountUuid: uuid, emailAddress: email, organizationUuid: `org-${uuid}`, displayName: email })
 let readJ = (fp) => JSON.parse(fs.readFileSync(fp, 'utf8'))
 

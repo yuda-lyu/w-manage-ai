@@ -185,6 +185,17 @@ describe('unit-claudeRotate', function() {
         let r = await rotateClaude({ ...opt, funGetQuota: quota({ a: [win(1)] }) })
         assert.strict.deepEqual([r.action, r.accounts, r.slots], ['single', 1, 2])
         assert.strict.deepEqual(calls, [])
+        //給了emails者同; 有第三個帳號者輪換至該帳號而不換到同一帳號之另一個槽位
+        r = await rotateClaude({ ...opt, emails: ['a@x.com', 'a2@x.com'], funGetQuota: quota({ a: [win(1)] }) })
+        assert.strict.deepEqual([r.action, r.accounts, r.slots], ['single', 1, 1])
+        putSlot('b')
+        r = await rotateClaude({ ...opt, funGetQuota: quota({ a: [win(100)], b: [win(1)] }) })
+        assert.strict.deepEqual([r.action, r.from, r.to, r.candidates.map((c) => c.email)], ['switched', 'a@x.com', 'b@x.com', ['b@x.com']])
+        //非使用中者取可切換過去之槽位: 排在前者已標記可能過期時取另一個
+        fs.writeFileSync(path.join(opt.slotsRoot, 'a2@x.com', 'meta.json'), JSON.stringify({ stale: true, staleAt: new Date().toISOString() }))
+        fs.rmSync(path.join(opt.slotsRoot, '_rotate.json'))
+        r = await rotateClaude({ ...opt, funGetQuota: quota({ a: [win(1)], b: [win(100)] }) })
+        assert.strict.deepEqual([r.action, r.from, r.to, r.candidates.map((c) => c.email)], ['switched', 'b@x.com', 'a@x.com', ['a@x.com']])
     })
 
     it('the active account counts even when its slot copy has expired: with one more usable slot the rotation goes on', async function() {

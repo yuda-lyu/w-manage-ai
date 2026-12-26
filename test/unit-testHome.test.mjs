@@ -2,6 +2,7 @@ import { realHome, testHome } from './tools/testHome.mjs'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import http from 'http'
 import assert from 'assert'
 import { spawnSync } from 'child_process'
 import { fileURLToPath, pathToFileURL } from 'url'
@@ -49,6 +50,27 @@ describe('測試行程之家目錄防護', () => {
         assert.strictEqual(path.resolve(os.homedir()), path.resolve(testHome))
         assert.ok(under(os.homedir(), path.join(testDir, '_tmp')), os.homedir())
         assert.strictEqual(process.env.CLAUDE_CONFIG_DIR, undefined)
+    })
+
+    it('全域fetch不得外連: 本機以外之主機一律拒絕(字串、URL、Request皆同), 本機者照常送出', async () => {
+        for (let v of ['https://api.anthropic.com/api/oauth/profile', new URL('http://example.com/'), new Request('https://127.0.0.1.example.com/')]) {
+            await assert.rejects(fetch(v), /^TypeError: blocked in tests: /, String(v))
+        }
+        let srv = http.createServer((q, s) => s.end('ok')).listen(0, '127.0.0.1')
+        await new Promise((resolve) => srv.on('listening', resolve))
+        try {
+            assert.strictEqual(await (await fetch(`http://127.0.0.1:${srv.address().port}/`)).text(), 'ok')
+        }
+        finally {
+            srv.closeAllConnections()
+            srv.close()
+        }
+    })
+
+    it('測試所起之node子行程亦不得外連', () => {
+        let code = `fetch('http://blocked.invalid/').then(() => 'sent', (err) => err.message).then((s) => console.log(s))`
+        let r = spawnSync(process.execPath, ['-e', code], { encoding: 'utf8', windowsHide: true })
+        assert.strictEqual(r.stdout.trim(), 'blocked in tests: blocked.invalid', r.stderr)
     })
 
     it('未給eventRoot、slotsRoot、configDir者之預設路徑皆落在假家目錄', () => {

@@ -155,7 +155,7 @@ describe('unit-startRotateClaude', function() {
         let results = []
         start({ emails: names(['a', 'b', 'z']), funGetQuota: quota({ a: [win(100)], b: [win(0)], z: [win(0)] }), intervalMs: 20, onTrace: rec.onTrace, onResult: (r) => results.push(r) })
         let e1 = await rec.waitFor((x) => x.type === 'error' && x.n === 1, 'error 1')
-        assert.strict.equal(e1.reason, 'accounts not found in slots, please run login first')
+        assert.strict.equal(e1.reason, 'accounts not found in slots: run claudeLogin for each of them first')
         await rec.waitFor((x) => x.type === 'wait' && x.n === 1, 'wait 1')
         assert.strict.equal(results[0].action, 'error')
         assert.strict.deepEqual(results[0].missing, ['z@x.com'])

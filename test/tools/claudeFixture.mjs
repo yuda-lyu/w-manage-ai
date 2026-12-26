@@ -13,7 +13,12 @@ let realClearTimeout = clearTimeout
 let baseDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '_tmp')
 
 
-let cred = (n, o = {}) => JSON.stringify({ claudeAiOauth: { accessToken: `fake-at-${n}`, refreshToken: `fake-rt-${n}`, accountUuid: `uuid-${n}`, expiresAt: Date.now() + 3600000, refreshTokenExpiresAt: Date.now() + 86400000, ...o } })
+//expiryAt, access token之到期時刻; n之首字母以外為第幾次換新(a為0, a9為9, a-new等無數字者為1), 逐次晚1秒. 一律自本模組載入起算: 以呼叫當下起算者, 先寫之檔與後寫之檔差數毫秒, 槽位與使用中者孰新即隨機器快慢而變
+//loginAt, 登入期限; n之首字母為其帳號: 同一帳號者完全相同(同一次登入之換發), 不同帳號者依字母各晚5分鐘(各自登入). 不同帳號而期限相近, 或同一帳號而期限不同者, 憑證不帶accountUuid即離線分不清是哪一次登入而須連網查證(見claudeLiveOwner)
+let T0 = Date.now()
+let expiryAt = (n) => T0 + 3600000 + (n.length === 1 ? 0 : parseInt(n.replace(/\D/g, ''), 10) || 1) * 1000
+let loginAt = (n) => T0 + 86400000 + (n.charCodeAt(0) - 97) * 300000
+let cred = (n, o = {}) => JSON.stringify({ claudeAiOauth: { accessToken: `fake-at-${n}`, refreshToken: `fake-rt-${n}`, accountUuid: `uuid-${n}`, expiresAt: expiryAt(n), refreshTokenExpiresAt: loginAt(n), ...o } })
 let profile = (n) => ({ emailAddress: `${n}@x.com`, accountUuid: `uuid-${n}` })
 let win = (usedPercent, o = {}) => ({ key: 'weekly_all', usedPercent, resetAt: new Date(Date.now() + 3600000).toISOString(), scope: '', ...o })
 let names = (ns) => ns.map((n) => `${n}@x.com`)
@@ -62,16 +67,24 @@ function createFixture(name, o = {}) {
         }
     }
 
+    //asker, 「使用中之權杖屬於哪個帳號」之替身: answer為所屬帳號之字母, ''為問不到(errorType為network), 函數則執行之(收第幾次, 由1起)並以其回傳值為準; 每次之參數記入asks
+    let asks = []
+    let asker = (answer) => async (email, o) => {
+        asks.push([email, o])
+        let v = typeof answer === 'function' ? await answer(asks.length) : answer
+        return v === '' ? { ok: false, email: '', errorType: 'network' } : { ok: true, email: `${v}@x.com`, windows: [] }
+    }
+
     let cleanup = () => {
         fs.rmSync(root, { recursive: true, force: true })
     }
 
-    return { root, home, opt, calls, putSlot, putLive, resetLive, liveUuid, quota, cleanup }
+    return { root, home, opt, calls, asks, putSlot, putLive, resetLive, liveUuid, quota, asker, cleanup }
 }
 
 
-//recorder, 收集onTrace事件並提供「等到符合條件之事件」(同步點以事件為準, 防懸置上限20秒)
-function recorder() {
+//recorder, 收集onTrace事件並提供「等到符合條件之事件」(同步點以事件為準; limitMs為防懸置上限, 預設20秒, 被測之動作自身之上限更長者須給得更長)
+function recorder(limitMs = 20000) {
     let events = []
     let waiters = []
     let onTrace = (e) => {
@@ -94,7 +107,7 @@ function recorder() {
             w.t = realSetTimeout(() => {
                 waiters.splice(waiters.indexOf(w), 1)
                 reject(new Error(`event not seen: ${label}; got ${JSON.stringify(events.map((e) => e.type))}`))
-            }, 20000)
+            }, limitMs)
             waiters.push(w)
         })
     }

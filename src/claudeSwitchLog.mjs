@@ -68,6 +68,17 @@ function errBrief(err) {
 }
 
 
+//errReason, 供結果之reason顯示之錯誤說明; 系統錯誤只留類別與代碼(其訊息含路徑)
+function errReason(err) {
+    //isobj不收Error實例(其標籤為[object Error]), 故以typeof判定
+    let isErrObj = err !== null && typeof err === 'object'
+    if (isErrObj && isestr(err.syscall)) {
+        return `system error ${getDiagBriefErr(err, { format: 'text' })}`
+    }
+    return isErrObj && isestr(err.message) ? err.message : 'unknown error'
+}
+
+
 /**
  * 取得本機Claude Code之版本(不連網); 取不到回傳''
  *
@@ -163,4 +174,4 @@ async function openSwitchLog({ opt, slotsRoot, to, funFrom }) {
 }
 
 
-export { getSessionHint, readSwitchLogOpt, openSwitchLog, appendSwitchNote, getClaudeVersion, safeEmail, errBrief }
+export { getSessionHint, readSwitchLogOpt, openSwitchLog, appendSwitchNote, getClaudeVersion, safeEmail, errBrief, errReason }

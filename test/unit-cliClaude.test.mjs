@@ -98,7 +98,7 @@ describe('unit-cliClaude', function() {
             for (let [s, n] of [['99.5', 99.5], ['100', 100], ['0', 0], ['0.5', 0.5], ['007', 7]]) {
                 assert.strict.equal(toNum(s), n, s)
             }
-            for (let s of ['', ' 5', '5 ', '-1', '+1', '0x10', '1e2', '5%', '.5', '5.', 'NaN', 'Infinity', '1,5', null, undefined, 5]) {
+            for (let s of ['', ' 5', '5 ', '-1', '+1', '0x10', '1e2', '5%', '.5', '5.', 'NaN', 'Infinity', '1,5', '9'.repeat(400), null, undefined, 5]) {
                 assert.ok(Number.isNaN(toNum(s)), String(s))
             }
             for (let [s, n] of [['1', 1], ['1440', 1440], ['0', 0], ['05', 5]]) {
@@ -220,7 +220,7 @@ describe('unit-cliClaude', function() {
         })
 
         it('EXIT codes are fixed', function() {
-            assert.strict.deepEqual({ ...EXIT }, { ok: 0, fail: 1, usage: 2, exhausted: 3, single: 4 })
+            assert.strict.deepEqual({ ...EXIT }, { ok: 0, fail: 1, usage: 2, exhausted: 3, single: 4, relogin: 5 })
         })
 
     })
@@ -370,7 +370,7 @@ describe('unit-cliClaude', function() {
         it('an account of the list that is not a slot: exit 1 naming it', async function() {
             let r = await runRot(['--emails', 'a@x.com,zz@x.com'], tab(100, 0, 0))
             assert.strict.equal(r.code, 1)
-            assert.strict.deepEqual(r.lines, ['執行失敗: accounts not found in slots, please run login first(未收錄: zz@x.com)'])
+            assert.strict.deepEqual(r.lines, ['執行失敗: accounts not found in slots: run claudeLogin for each of them first(未收錄: zz@x.com)'])
         })
 
         it('fewer than 2 accounts (one slot): exit 4 with the reason and the help, nothing queried, nothing changed', async function() {
@@ -466,7 +466,7 @@ describe('unit-cliClaude', function() {
             registerWatch(p, { mode: 'forever', threshold: 99.5, intervalMs: 60000, log: '' })
             let r = await runRot(['--stop'], tab(0, 0, 0), { stopOpt: { timeoutMs: 40, pollMs: 5 } })
             assert.strict.equal(r.code, 1)
-            assert.ok(r.lines[0].includes('停止請求逾時'), r.lines[0])
+            assert.strict.deepEqual(r.lines, ['監看者若正在換新, 處理完才停止, 最多約 1 秒', `停止請求逾時, 監看者(pid ${process.pid})尚未結束(請求已撤回)`])
             assert.ok(fs.existsSync(fpWatch()))
             assert.ok(!fs.existsSync(path.join(p.slotsRoot, '_watch.stop')))
         })
@@ -489,7 +489,7 @@ describe('unit-cliClaude', function() {
                     },
                 })
                 assert.strict.equal(r.code, 0)
-                assert.strict.deepEqual(r.lines, [`監看者(pid ${child.pid})之行程已不存在`])
+                assert.strict.deepEqual(r.lines, ['監看者若正在換新, 處理完才停止, 最多約 30 秒', `監看者(pid ${child.pid})之行程已不存在`])
             }
             finally {
                 child.kill()
@@ -712,8 +712,15 @@ describe('unit-cliClaude', function() {
             fx.putSlot('c', { refreshToken: '' })
             let r = await runList([])
             assert.strict.equal(r.code, 0)
-            assert.strict.deepEqual(r.out.slice(0, 3).map((s) => s.slice(2, 9)), ['a@x.com', 'b@x.com', 'c@x.com'])
-            assert.strict.deepEqual(r.out.slice(4), singleHelp(1, 3))
+            //登入過期與憑證不完整者皆標明須重新登入, 次行為處置
+            assert.strict.deepEqual(r.out.slice(0, 5).map((s) => s.replace(/ {2}方案.*$/, '')), [
+                '* a@x.com  [不可切換]',
+                '  b@x.com  [不可切換][須重新登入]',
+                '    登入憑證已不可用: 請使用者執行 node claudeLogin.mjs b@x.com 重新登入(會開瀏覽器)',
+                '  c@x.com  [不可切換][須重新登入]',
+                '    登入憑證已不可用: 請使用者執行 node claudeLogin.mjs c@x.com 重新登入(會開瀏覽器)',
+            ])
+            assert.strict.deepEqual(r.out.slice(6), singleHelp(1, 3))
             //標記可能過期者亦不可用
             fx.putSlot('c')
             fs.writeFileSync(path.join(p.slotsRoot, 'c@x.com', 'meta.json'), JSON.stringify({ stale: true }))
@@ -935,7 +942,7 @@ describe('unit-cliClaude', function() {
                     assert.strict.equal((await runSw(['a@x.com'])).code, 4)
                 }
                 else {
-                    assert.strict.deepEqual([r.code, r.out, r.errs], [1, [], ['切換失敗(c@x.com): can not identify the live account, refuse to overwrite it; run capture or login first']])
+                    assert.strict.deepEqual([r.code, r.out, r.errs], [1, [], ['切換失敗(c@x.com): can not identify the live account; a copy of its credentials was kept in the _backup folder of the slots root (kept-live-credentials.json.<time>.bak). First sign in to that account with claudeLogin, so that its slot holds a login of its own, and only then sign in with Claude Code again']])
                 }
             }
         })
@@ -1088,6 +1095,34 @@ describe('unit-cliClaude', function() {
             assert.strict.equal(r2.code, 0, r2.err)
             assert.match(r2.out, /^已存入槽位: b@x\.com\(方案: \(未知\)\)\r?\n注意: the last switch did not finish and /)
             assert.strict.equal(r2.out.trim().split('\n').length, 2)
+        })
+
+        it('claudeCapture.mjs: the slot already holds newer credentials of the same login: exit 0, says that nothing was overwritten and why; the slot is left as it is', function() {
+            let fp = path.join(p.slotsRoot, 'a@x.com', '.credentials.json')
+            fx.putSlot('a')
+            fs.writeFileSync(p.credPath, cred('a'))
+            fs.writeFileSync(fp, cred('a2', { accountUuid: 'uuid-a' }))
+            let r = cli('claudeCapture.mjs', [])
+            assert.strict.deepEqual([r.code, r.out.trim().split(/\r?\n/)], [0, [
+                '槽位所存者較新, 未覆寫: a@x.com(方案: (未知))',
+                '注意: the slot of a@x.com already holds newer credentials of the login in use, so the slot was left as it is',
+            ]], r.err)
+            assert.strict.equal(fs.readFileSync(fp, 'utf8'), cred('a2', { accountUuid: 'uuid-a' }))
+        })
+
+        it('claudeCapture.mjs: the login in use is the one another slot holds: exit 1 on stderr with where it is kept and what to do next, and the warnings that came before it; no slot credentials changed', function() {
+            fs.writeFileSync(p.credPath, cred('a', { accountUuid: undefined }))
+            fx.putSlot('b', { accountUuid: undefined })
+            fs.copyFileSync(path.join(p.slotsRoot, 'b@x.com', '.credentials.json'), p.credPath)
+            fs.rmSync(path.join(p.slotsRoot, '_active.json'), { force: true })
+            let before = fs.readFileSync(path.join(p.slotsRoot, 'a@x.com', '.credentials.json'), 'utf8')
+            let r = cli('claudeCapture.mjs', [])
+            assert.strict.deepEqual([r.code, r.out], [1, ''])
+            assert.strict.deepEqual(r.err.trim().split(/\r?\n/), [
+                '收錄失敗: the live credentials belong to b@x.com while the global config names a@x.com, so they were not saved as a@x.com; they were saved to the slot of that account; run claudeSwitch to b@x.com to keep using it, or to another account you want to use',
+                '注意: account switched outside this package (was a@x.com); the slot of a@x.com may be stale: sign it in again (claudeLogin)',
+            ])
+            assert.strict.equal(fs.readFileSync(path.join(p.slotsRoot, 'a@x.com', '.credentials.json'), 'utf8'), before)
         })
 
         it('claudeList.mjs --help: exit 2', function() {

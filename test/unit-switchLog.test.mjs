@@ -183,25 +183,25 @@ describe('unit-switchLog', function() {
         })
 
         it('a target that is not a slot: one reason line, nothing locked, the error is unchanged', async function() {
-            await assert.rejects(switchClaude('zz@x.com', base()), (e) => e.message === 'target account not found in slots, please run login first')
+            await assert.rejects(switchClaude('zz@x.com', base()), (e) => e.message === 'target account not found in slots: run claudeLogin zz@x.com to add it first')
             assert.strict.deepEqual(readLog(), [START('程式庫呼叫', 'a@x.com', 'zz@x.com'), '切換結束: 未切換(目標槽位不存在)'])
         })
 
         it('a target with invalid credentials: one reason line', async function() {
             fs.writeFileSync(path.join(fx.opt.slotsRoot, 'b@x.com', '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'fake-at-b' } }))
-            await assert.rejects(switchClaude('b@x.com', base()), (e) => e.message === 'target slot has invalid credentials, please run login again')
+            await assert.rejects(switchClaude('b@x.com', base()), (e) => e.message === 'target slot has invalid credentials: run claudeLogin b@x.com to sign in to it again')
             assert.strict.deepEqual(readLog(), [START('程式庫呼叫', 'a@x.com', 'b@x.com'), '切換結束: 未切換(目標憑證無效)'])
         })
 
         it('a target whose login has expired: one reason line', async function() {
             fx.putSlot('b', { refreshTokenExpiresAt: Date.now() - 1000 })
-            await assert.rejects(switchClaude('b@x.com', base()), (e) => e.message === 'target login has expired, please run login again')
+            await assert.rejects(switchClaude('b@x.com', base()), (e) => e.message === 'target login has expired: run claudeLogin b@x.com to sign in to it again')
             assert.strict.deepEqual(readLog(), [START('程式庫呼叫', 'a@x.com', 'b@x.com'), '切換結束: 未切換(目標登入已過期)'])
         })
 
         it('an unreadable target slot file is a failure of the reading step (not a reason line)', async function() {
             fs.writeFileSync(path.join(fx.opt.slotsRoot, 'b@x.com', '.claude.json'), '{broken')
-            await assert.rejects(switchClaude('b@x.com', base()), /^Error: can not parse \.claude\.json$/)
+            await assert.rejects(switchClaude('b@x.com', base()), { name: 'Error', message: 'slot b@x.com: can not parse .claude.json: sign in to b@x.com again with claudeLogin' })
             assert.strict.deepEqual(readLog(), [START('程式庫呼叫', 'a@x.com', 'b@x.com'), '讀取目標槽位: 失敗 (Error)', '切換結束: 失敗'])
         })
 
@@ -228,10 +228,24 @@ describe('unit-switchLog', function() {
             assert.strict.deepEqual(readLog().slice(1, 4), [LOCKED, '警告: live account was not in slots, saved it automatically', `${S1}: 成功(z@x.com)`])
         })
 
-        it('a verification warning after writing (the global config is not the target) is logged', async function() {
+        it('a verification warning after writing (the global config is not the target) is logged; the same account under a changed email is the target', async function() {
             fs.writeFileSync(path.join(fx.opt.slotsRoot, 'b@x.com', '.claude.json'), JSON.stringify({ oauthAccount: { ...profile('b'), emailAddress: 'other@x.com' } }))
-            let r = await switchClaude('b@x.com', base())
-            assert.strict.deepEqual(r.warnings, ['verify: global config oauthAccount is not the target account'])
+            assert.strict.deepEqual((await switchClaude('b@x.com', base())).warnings, [])
+            fx.resetLive('a')
+            let real = fs.renameSync
+            fs.renameSync = (a, b) => {
+                real(a, b)
+                if (path.resolve(b) === path.resolve(fx.opt.globalConfigPath)) {
+                    fs.writeFileSync(b, JSON.stringify({ oauthAccount: profile('c') })) //寫妥後即被他方改為另一帳號
+                }
+            }
+            try {
+                let r = await switchClaude('b@x.com', base())
+                assert.strict.deepEqual(r.warnings, ['verify: global config oauthAccount is not the target account'])
+            }
+            finally {
+                fs.renameSync = real
+            }
             assert.ok(readLog().includes('警告: verify: global config oauthAccount is not the target account'))
         })
 
@@ -409,7 +423,7 @@ describe('unit-switchLog', function() {
         it('a log that can not be written keeps the error of a failing switch unchanged', async function() {
             let dir = path.join(fx.root, 'is-a-folder')
             fs.mkdirSync(dir)
-            await assert.rejects(switchClaude('zz@x.com', base({ switchLog: dir })), (e) => e.message === 'target account not found in slots, please run login first')
+            await assert.rejects(switchClaude('zz@x.com', base({ switchLog: dir })), (e) => e.message === 'target account not found in slots: run claudeLogin zz@x.com to add it first')
         })
 
     })
@@ -679,13 +693,19 @@ describe('unit-switchLog', function() {
 
         it('an email field that is not an email is written as ?', async function() {
             let bad = { ...profile('a'), emailAddress: 'SENTINEL-MAIL not an email' }
-            fs.writeFileSync(path.join(fx.opt.slotsRoot, 'a@x.com', '.claude.json'), JSON.stringify({ oauthAccount: bad }))
+            let fpSlot = path.join(fx.opt.slotsRoot, 'a@x.com', '.claude.json')
+            let old = fs.readFileSync(fpSlot, 'utf8')
             fs.writeFileSync(fx.opt.globalConfigPath, JSON.stringify({ oauthAccount: bad }))
-            await switchClaude('b@x.com', base())
-            await switchClaude('c@x.com', base({ expectFrom: 'a@x.com' }))
+            //使用中帳號之槽位亦如此者視同讀不到, 拒絕
+            fs.writeFileSync(fpSlot, JSON.stringify({ oauthAccount: bad }))
+            await assert.rejects(switchClaude('b@x.com', base()), /the slot of the account in use can not be read/)
+            //只有全域設定如此者: 自動輪換不切換, 手動切換依權杖認出所屬帳號
+            fs.writeFileSync(fpSlot, old)
+            assert.strict.equal((await switchClaude('c@x.com', base({ expectFrom: 'a@x.com' }))).changed, true)
+            assert.strict.equal((await switchClaude('b@x.com', base())).from, 'a@x.com')
             let text = fs.readFileSync(logPath(), 'utf8')
             assert.ok(!text.includes('SENTINEL-MAIL'), text)
-            assert.ok(text.includes(`${S1}: 成功(?)`) && text.includes('切換結束: 已切換 ? -> b@x.com'), text)
+            assert.ok(text.includes('預期 a@x.com, 現為 ?') && text.includes(`${S1}: 成功(a@x.com)`) && text.includes('切換結束: 已切換 a@x.com -> b@x.com'), text)
         })
 
         it('safeEmail: an email is lower-cased and trimmed; empty values are none; anything else is ?', function() {

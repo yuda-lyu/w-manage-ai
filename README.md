@@ -16,13 +16,16 @@ A tool for managing multiple AI subscription accounts: login, switching, and aut
 ## 何時用 / 不適用
 - 適用:同一台電腦有多個 Claude 訂閱帳號,要預先登入各帳號並存成槽位,之後一行指令切換 Claude Code(含 VS Code 外掛)使用中之帳號.
 - 適用:要在使用中帳號之額度(5 小時、7 天視窗)用盡時,自動換到清單中下一個仍有額度之帳號(單次檢查供排程呼叫,或常駐定時檢查);預設門檻 99.5%,不給 `emails` 即取全部槽位.
+- 適用:要讓每個已存之帳號(含平時沒在使用者)隨時可切換、可查額度:定時維持各帳號之登入(`claudeKeep.mjs`、`keepClaude`;常駐之自動輪換已順帶執行,見〈維持各帳號之登入〉).
 - 適用:要查目前使用中之帳號與各槽位之登入期限、各帳號可否切換(`switchable`)與額度,而不印出任何權杖.
+- 適用:要知道各帳號每月贈送之 API 額度大約還剩多少、何時重置(由使用者所見之餘額與其後記下之花費推算,不連網,見〈每月贈送之 API 額度〉).
 - 適用:要開機後常駐監看(Windows 工作排程器,本套件只產 XML 與唯讀查詢,不自行註冊).
 - 適用:要讓本機之程式、排程或另一個 session 對某個互動中之 Claude Code session 發出事件,並在它閒置時叫醒它處理(本機 MQTT 中樞,只綁 127.0.0.1,見〈事件通知(本機)〉).
-- 前提:切換與輪換至少要登入 2 個帳號;**可用**帳號(使用中者,以及憑證完整、登入未過期且未標記「可能過期」之槽位)不足 2 個時各函數與指令皆不動作並說明(輪換回傳 `action: 'single'`,指令離開碼 4);唯前一次切換未完成時,`claudeSwitch.mjs` 仍照常切換(見〈切換失敗與重試〉).
+- 前提:切換與輪換至少要登入 2 個帳號;**可用**帳號(使用中者,以及憑證完整、登入未過期且未標記「可能過期」之槽位)不足 2 個時各函數與指令皆不動作並說明(輪換回傳 `action: 'single'`,指令離開碼 4);唯前一次切換未完成、前次換新中途被結束而待復原,或使用中之登入已失效而其槽位仍可用時,`claudeSwitch.mjs` 仍照常切換(見〈切換失敗與重試〉〈維持各帳號之登入〉).
 - 不適用:要讓已開啟之 Claude Code session 一律不中斷地改用另一帳號(能否接續取決於環境變數 `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG`,非本套件所能控制,見〈切換後已開啟之 session〉).
 - 不適用:派發 AI 任務、多家遞補、查詢額度本身,請用 w-dispatch-ai(本套件之額度查詢即經其 `getQuotaClaude`).
-- 不適用:API 金鑰計費之帳號(本套件只處理訂閱登入之 OAuth 憑證);也不刷新權杖、不送推論請求,過期之 access token 由 Claude Code 自行刷新.
+- 不適用:API 金鑰計費之帳號(本套件只處理訂閱登入之 OAuth 憑證;每月贈送之 API 額度只記帳推算,不存金鑰、不呼叫 API);也不自行刷新權杖、不送推論請求,過期之 access token 一律由 Claude Code 刷新(維持登入亦是執行 Claude Code 使其自行換新).
+- 不適用:延長登入期限.一次登入約 30 天有效,換新 access token 不延長;到期須由使用者重新登入.
 - 不適用(事件通知):跨機器之訊息傳遞(中樞只綁本機迴路位址)、讓 `claude -p` 等非互動 session 等候事件(它們不等候).
 
 ## API 一覽
@@ -33,14 +36,19 @@ A tool for managing multiple AI subscription accounts: login, switching, and aut
 | WManageAi.getClaudePaths | [opt], [opt.configDir], [opt.globalConfigPath], [opt.slotsRoot] | 取得Claude Code相關路徑與本套件之帳號槽位根目錄 |
 | WManageAi.resolveClaudeExe | [opt], [opt.claudeExe] | 解析claude執行檔: opt.claudeExe > VS Code外掛內建之最新版claude.exe > PATH上之claude |
 | WManageAi.loginClaude | [opt], [opt.email], [opt.claudeExe], [opt.slotsRoot] | 以Anthropic官方登入流程(claude auth login)登入一個Claude帳號並存成槽位, 不動目前使用中之帳號 |
-| WManageAi.captureClaude | [opt], [opt.switchLog] | 把目前使用中(Claude Code正在用)之帳號存成槽位(重寫該槽位, 清除其「可能過期」標記); 之前先偵測外部切換 |
+| WManageAi.captureClaude | [opt], [opt.funGetQuota], [opt.switchLog] | 把目前使用中(Claude Code正在用)之帳號存成槽位(重寫該槽位, 清除其「可能過期」標記); 之前先偵測外部切換 |
 | WManageAi.listClaude | [opt], [opt.withQuota], [opt.funGetQuota], [opt.switchLog] | 列出全部槽位與目前使用中之帳號(不含任何權杖) |
-| WManageAi.getActiveClaude | [opt] | 取得Claude Code使用中帳號之email(不含任何權杖) |
-| WManageAi.switchClaude | email, [opt], [opt.expectFrom], [opt.switchLog], [opt.trigger], [opt.claudeExe] | 切換Claude Code使用中之帳號為指定email之槽位(不刷新任何權杖, 過期之access token由Claude Code自行以refresh token刷新) |
+| WManageAi.getActiveClaude | [opt] | 取得Claude Code使用中帳號之名稱(不含任何權杖): 已有槽位者為其槽位夾名(同listClaude之email; 帳號之email其後改過者亦同), 沒有槽位者為全域設定所記之email |
+| WManageAi.switchClaude | email, [opt], [opt.expectFrom], [opt.funGetQuota], [opt.switchLog], [opt.trigger], [opt.claudeExe] | 切換Claude Code使用中之帳號為指定email之槽位(不刷新任何權杖, 過期之access token由Claude Code自行以refresh token刷新) |
+| WManageAi.keepClaude | [opt], [opt.claudeExe], [opt.funGetQuota], [opt.switchLog] | 維持本機已存之每個Claude帳號之登入有效: 執行一次即返回, 供排程或迴圈呼叫(建議每10分鐘一次); startRotateClaude已順帶執行, 不必另行呼叫 |
 | WManageAi.rotateClaude | [opt], [opt.emails], [opt.threshold], [opt.includeScoped], [opt.funGetQuota], [opt.switchLog], [opt.claudeExe] | 檢查使用中帳號之額度, 達門檻即切換至清單中下一個可用之帳號; 執行一次即返回, 供排程呼叫; 要常駐定時檢查用startRotateClaude |
-| WManageAi.startRotateClaude | [opt], [opt.intervalMs], [opt.onResult], [opt.onTrace], [opt.stopAfterSwitch], [opt.singleton], [opt.stopPollMs], [opt.logPath] | 常駐定時檢查並依額度自動輪換帳號: 啟動後立即檢查一次, 其後於每次檢查結束後隔intervalMs再檢查(不重疊); 每次檢查同rotateClaude |
+| WManageAi.startRotateClaude | [opt], [opt.intervalMs], [opt.onResult], [opt.onKeep], [opt.claudeExe], [opt.onTrace], [opt.stopAfterSwitch], [opt.singleton], [opt.stopPollMs], [opt.logPath] | 常駐定時檢查並依額度自動輪換帳號: 啟動後立即檢查一次, 其後於每次檢查結束後隔intervalMs再檢查(不重疊); 每次檢查同rotateClaude |
 | WManageAi.getWatchClaude | [opt] | 取得本機現存且存活之監看者登錄(即以singleton啟動之startRotateClaude, 如claudeRotate.mjs --interval) |
 | WManageAi.stopWatchClaude | [opt], [opt.timeoutMs], [opt.pollMs], [opt.onTrace] | 請現存之監看者自行停止, 並等它結束(不以殺行程停止: 殺在切換中途會使憑證與oauthAccount不一致) |
+| WManageAi.setClaudeCredit | email, credit, credit.amount, credit.remaining, credit.resetAt, [credit.seenAt], [credit.timeZone], [opt] | 記下一個Claude帳號每月贈送之API額度: 使用者以該帳號登入Console(platform.claude.com)後, 於Billing頁所見之總額、剩餘與重置時刻 |
+| WManageAi.addClaudeCreditUsage | email, usage, usage.usd, [usage.at], [usage.empty], [opt] | 記下一個Claude帳號之一筆API花費, 自其贈送額度之推算剩餘扣除 |
+| WManageAi.listClaudeCredits | [opt] | 列出已設定之各Claude帳號每月贈送之API額度, 剩餘為推算, 不連網 |
+| WManageAi.removeClaudeCredit | email, [opt] | 移除一個Claude帳號之贈送額度設定, 已記下之花費紀錄不動 |
 
 <!-- wpt:api:end -->
 
@@ -55,7 +63,7 @@ Note:
 - 只在 Node 執行(讀寫 `~/.claude` 之憑證與 `~/.claude.json`),Windows、macOS、Linux 皆以 Claude Code 之預設路徑為準;`CLAUDE_CONFIG_DIR` 有設時改用之.
 - 槽位預設存於 `~/.w-manage-ai/claude/<email>/`,內含該帳號之憑證原文,權限同 `~/.claude`,請勿同步或上傳.
 - 事件通知相依 `w-pubsub`(MQTT broker 與用戶端,內含 LevelDB 原生模組),使 `node_modules` 增約 21 MB、79 個套件;其函數只經 `w-manage-ai/src/WManageAiEvent.mjs` 匯入,不在 `WManageAi` 預建 bundle(`dist/`)內.
-- 切換時取用 Claude Code 自身之資料夾鎖(`.oauth_refresh.lock` 等),與其權杖刷新互斥;切換前把使用中帳號之最新憑證寫回其槽位,保住已輪替之 refresh token;寫入各檔之前當場核對鎖仍為自己持有,已被他方接手即不再寫入(見〈切換失敗與重試〉).
+- 切換時取用 Claude Code 自身之資料夾鎖(`.oauth_refresh.lock` 等),與其權杖刷新互斥;切換前把使用中帳號之最新憑證寫回其槽位,保住已輪替之 refresh token(槽位為較新之登入者除外);寫入各檔之前當場核對鎖仍為自己持有,已被他方接手即不再寫入(見〈切換失敗與重試〉).
 - 與 w-dispatch-ai 之訂閱額度閘門並用時:其額度帳記有帳號識別,換帳號後於最長 30 分鐘(`accountCheckMs`)內自動作廢;要立即生效,切換後呼叫 w-dispatch-ai 之 `forgetQuota(store, 'claude')`.
 
 ## 用法
@@ -66,16 +74,20 @@ node claudeLogin.mjs b@x.com                  //開官方登入頁登入第二�
 node claudeCapture.mjs                        //把目前使用中之帳號存成槽位
 node claudeList.mjs                           //列出槽位與使用中帳號, 標示可切換者(不含權杖); 可用帳號不足2個時另印說明(寫明槽位數與其中可用者)
 node claudeList.mjs --quota                   //另列各帳號額度(唯讀查詢, 不刷新權杖; 登入已過期者標示過期, 不查)
-node claudeSwitch.mjs b@x.com                 //切換使用中帳號; 可用帳號不足2個時印說明並以離開碼4結束, 不切換(前一次切換未完成者除外, 照常切換)
+node claudeSwitch.mjs b@x.com                 //切換使用中帳號; 可用帳號不足2個時印說明並以離開碼4結束, 不切換(例外見〈何時用 / 不適用〉之前提)
 node claudeRotate.mjs                         //檢查一次, 達99.5%即換下一個(全部槽位, 供工作排程器呼叫)
 node claudeRotate.mjs --emails a@x.com,b@x.com --threshold 95   //只在指定清單內輪換, 自訂門檻
 node claudeRotate.mjs --interval 1 --until-switched             //每1分鐘檢查, 切換成功後結束(偵測並自動切換)
 node claudeRotate.mjs --interval 5 --log ./watch.log            //常駐, 每5分鐘檢查, 並記錄於檔(逾1 MB輪替為 .1)
 node claudeRotate.mjs --status                //查本機監看者(pid、模式、心跳、間隔、門檻、log)
-node claudeRotate.mjs --stop                  //請監看者自行停止並等其結束(不殺行程)
+node claudeRotate.mjs --stop                  //請監看者自行停止並等其結束(不殺行程); 正在換新者處理完才停止, 最多約120秒
+node claudeKeep.mjs                           //維持各帳號之登入一次, 逐帳號印結果(供工作排程器呼叫, 建議每10分鐘一次)
+node claudeKeep.mjs --interval 10             //常駐, 每10分鐘一次(1至1440之整數); 已有自動輪換之監看者者不必另起
+node claudeKeep.mjs --status                  //查維持登入之監看者; --stop 為請其自行停止(同上, 最多約120秒)
 node claudeAutostart.mjs --xml ./watch.xml    //產製開機常駐監看之工作排程XML(Windows; 只產檔與印註冊指令, 不自行註冊)
 node claudeAutostart.mjs --status             //唯讀查詢該工作排程是否已註冊與其狀態
 node claudeAutostart.mjs --remove             //只印刪除指令, 不自行刪除
+node claudeCredit.mjs                         //列出各帳號每月贈送之API額度之推算剩餘(--set、--add、--remove見〈每月贈送之 API 額度〉)
 ```
 
 `claudeRotate.mjs` 之參數:
@@ -89,9 +101,51 @@ node claudeAutostart.mjs --remove             //只印刪除指令, 不自行刪
 | `--log <檔>` | 另記一份於檔,逾 1 MB 輪替為 `<檔>.1` |
 | `--status` / `--stop` | 查詢/請求停止本機之監看者;不可與其他參數並用 |
 
-離開碼:`0` 正常(未達門檻、已切換、已有監看者、監看正常結束);`1` 執行失敗、查不到額度、前一次切換未完成(只檢查一次時)、停止請求逾時;`2` 參數錯誤(不認得之參數,如 `--help`,亦屬此類);`3` 清單內已無可用帳號;`4` 本機可用帳號不足 2 個.
+離開碼:`0` 正常(未達門檻、已切換、已有監看者、監看正常結束;`claudeKeep.mjs` 之使用中之登入屬於另一帳號而已存回其槽位或備份、未能確認所屬帳號〔`unconfirmed`〕與略過亦屬此類);`1` 執行失敗、查不到額度、未能確認使用中之登入屬於哪個帳號(`claudeRotate.mjs` 只檢查一次時)、前一次切換未完成(只檢查一次時)、停止請求逾時、有帳號未成、其槽位讀不到或認不出使用中之登入屬於哪個帳號(`claudeKeep.mjs` 執行一次時)、帳號不明或紀錄檔讀不到(`claudeCredit.mjs`);`2` 參數錯誤(不認得之參數,如 `--help`,亦屬此類);`3` 清單內已無可用帳號;`4` 本機可用帳號不足 2 個;`5` 有帳號須重新登入(只有 `claudeKeep.mjs` 執行一次時).
 
 開機常駐監看:`claudeAutostart.mjs --xml` 產出之工作排程(型態 B 常駐,`PT0S` 不限時,`IgnoreNew`,開機觸發加每 10 分鐘心跳,`S4U` 於 session 0 執行故無視窗,UTF-16LE 含 BOM),依其印出之 `schtasks /create` 指令於**系統管理員終端機**註冊(S4U 註冊須管理員);已有監看者時心跳新起者立即離開,不會疊加.切換為整機生效,故整機一個監看者即足;新開之 session 與不續接之 `claude -p` 改用新帳號,已開啟之 session 能否接續見下節.
+
+### 維持各帳號之登入
+access token 約 8 小時到期,沒在使用之帳號無人換新,其後查不到額度;使用中之帳號由 Claude Code 自行換新,但最新之憑證只在它自己之設定資料夾,槽位內者漸舊.`keepClaude`(`claudeKeep.mjs`)逐帳號處理一次:
+
+| 帳號 | 情形 | 處置(結果之 `state`) |
+| --- | --- | --- |
+| 使用中 | 使用中之憑證屬於該帳號而槽位所存者不較新(比較見下),且使用中之兩份檔皆已靜止(判定見下) | 存回槽位(`saved`) |
+| 使用中 | 兩份檔尚未靜止(可能正在登入或切換) | 本次不存回(`settling`);沒有槽位、槽位讀不到者亦先回此狀態,靜止後才回報:登入途中收錄,會收到分屬兩個帳號之兩份檔 |
+| 使用中 | 認不出使用中之登入屬於哪個帳號(見下〈認不出使用中帳號〉) | 備份使用中之憑證(`unknown`,`reason` 寫明備份與處置);須先以 `claudeLogin` 登入要使用之帳號.全域設定沒有帳號者,該列之 `email` 為空字串 |
+| 使用中 | 本機檔案佐證不了使用中之權杖屬於該帳號(判定見下),存回之前以該權杖查其帳號而查不到 | 本次不存回(`unconfirmed`),下次再試;不算失敗 |
+| 使用中 | 同上而查得屬於另一帳號,或權杖與另一帳號之槽位所存者相同(不必查);不論全域設定所記帳號之槽位較新或較舊,皆先認定所屬 | 存回實際所屬帳號之槽位(`saved`),槽位已是最新(`current`)或為較新之登入(`slot-newer`)者不寫;該帳號沒有槽位者備份使用中之憑證(`no-slot`).全域設定不動,不算失敗;該列之 `reason` 為 `the live login belongs to another account`,並警告指名兩個帳號與處置,見下〈使用中之登入屬於另一帳號〉.該帳號之槽位讀不到者亦備份,而為 `failed`,並警告以 `claudeLogin` 重新登入該帳號 |
+| 使用中 | 使用中之登入已被清空(換新被拒) | `relogin`;其槽位改照沒在使用者處理,`reason` 與 `slot`(`{ state, reason, switchable }`)寫明其現況:可切換過去(`usable`)、可能過期(`stale`,access token 到期後自動試換一次)、讀不到(`unreadable`)、換新未成(`failed`)或亦須重新登入(`relogin`) |
+| 使用中 | 槽位已是最新;槽位為其後另以 `claudeLogin` 重新登入者(比較見下) | 不動(`current`;`slot-newer`) |
+| 使用中 | 使用中之憑證或槽位所存者沒有登入期限,而槽位所存者之 access token 較晚到期(無從確認是否同一次登入) | 槽位不動(`current`),備份使用中之憑證並警告 |
+| 使用中 | 尚無槽位(槽位夾為空或只剩 `meta.json` 者同);槽位內之檔讀不到,或有憑證而沒有可用之帳號資訊 | 備份使用中之憑證,不代為建立或重建槽位(`no-slot`,須自行收錄;`unreadable`,須以 `claudeLogin` 重新登入該帳號).槽位根目錄尚不存在者不備份 |
+| 沒在使用 | access token 尚未到期 | 不動(`valid`) |
+| 沒在使用 | access token 已到期(剩 60 秒以下)而登入未過期,含標記「可能過期」者 | 以其槽位為 `CLAUDE_CONFIG_DIR` 執行 `claude mcp list`,由 Claude Code 自行換新(`renewed`,標記一併清除) |
+| 沒在使用 | 另一設定資料夾正在使用,或使用中之兩份檔尚不屬同一帳號 | 不換新(`in-use`):同一份登入只可由一處換新,否則另一處之權杖作廢 |
+| 皆有 | 登入已過期,或槽位換新被拒而憑證遭 Claude Code 清空 | `relogin`,不再嘗試,**須由使用者重新登入** |
+| 沒在使用 | access token 已到期,而另一槽位存有同一份登入(該槽位之 `.claude.json` 或 `meta.json` 讀不到者亦同) | 不換新(`failed`):換新其一即使另一作廢 |
+| 皆有 | 網路不通、逾時、槽位寫不進去等 | `failed`,原有憑證不變,下次再試 |
+| 皆有 | 槽位正由另一行程換新或寫入 | 本次略過(`busy`) |
+| 沒在使用 | 槽位內之檔讀不到,或有憑證而沒有可用之帳號資訊(`.claude.json` 之 `oauthAccount` 不存在,或其 `emailAddress` 不是 email) | 本次略過(`unreadable`) |
+
+- **使用中之登入之處置**:維持、切換、自動輪換、收錄四種操作依同一次序,由同一組函數判定,只有第四步各異:①認定使用中之登入屬於哪個帳號(見下〈權杖屬於哪個帳號之查詢〉),不因哪一份較新而略過;②與該帳號之槽位比較新舊;③存回該槽位,或於沒有槽位、槽位讀不到時備份;④其後才判定目標可否切換、更正全域設定、拒絕或回報.故收錄,以及切換於取得鎖之後,雖被拒絕,只要已認定所屬,使用中之登入皆已保住,訊息或警告寫明存於何處.切換之目標有下列四種情形者不在此列:沒有槽位、槽位之憑證無效、登入已過期、槽位讀不到;取得鎖之前即拒絕,不動任何檔,使用中之登入未存回亦未備份.
+- **帳號之名稱**(登入、維持、切換、自動輪換、收錄、列表、`getActiveClaude` 共用):帳號識別(`accountUuid`)相同即同一帳號;已有槽位者,名稱一律為槽位夾名,帳號之 email 其後改過者亦同:存回原有之槽位,不另建槽位、不改夾名,尚無槽位者才以全域設定之 email 為名.任一方沒有帳號識別者以 email 比對(槽位所記者或夾名).切換之目標、`expectFrom` 與輪換之 `emails` 可給槽位夾名或現在之 email:先比對夾名,比不到而恰有一個槽位記有該 email,或該 email 即全域設定所記者,對到該帳號之槽位.同一帳號有數個槽位者(舊版於帳號改 email 後另建),輪換只算一個帳號.
+- **比較新舊**:登入期限相差在 1 分鐘以內者為同一次登入(換新不延長登入),以 access token 之到期時刻較晚者為新.不是同一次登入者,槽位之登入期限晚逾 1 天,或較晚而其 access token 亦較晚到期,為槽位較新.槽位較新者一律不寫;為較新之登入而即將切往別處(切換、自動輪換)者,先備份使用中之憑證並警告存於何處,因其後使用中之檔即被覆寫.任一份沒有登入期限者,亦以 access token 之到期時刻較晚者為新,惟無從確認是否同一次登入:槽位較早者寫入,之前先備份槽位原有者;槽位較晚者不寫,改備份使用中之憑證並警告.分不出孰新者(到期時刻相同而內容不同等),維持登入不動使用中帳號自己之槽位,切換與收錄則寫入並先備份槽位原有者;所屬為另一帳號而其槽位沒有到期時刻者視為槽位較新,不寫而備份使用中之憑證.
+- **不送訊息、不耗額度**:`claude mcp list` 只使 Claude Code 啟動並換新權杖;本套件不呼叫權杖端點.成敗只看換新後之憑證內容,不看離開碼.
+- **靜止之判定**:憑證檔滿 60 秒未再變動;全域設定亦滿 60 秒未再變動,或其帳號與本套件所記之使用中帳號(`_active.json`)相同而該紀錄已滿 60 秒(同時開多個 Claude Code 者,全域設定可能一直在變).
+- **權杖屬於哪個帳號之查詢**(維持、切換、自動輪換、收錄共用):憑證不帶帳號識別時,全域設定之 email 不足以證明憑證屬於該帳號.權杖與任一槽位所存者相同者(不看憑證檔內之其他內容;帳號資訊或 `meta.json` 讀不到之槽位,其憑證檔讀得到即照比),即屬該槽位之帳號,不連網;登入期限與全域設定所記帳號之槽位完全相同(同一次登入之換發)而沒有其他槽位之登入期限相差在一分鐘以內者,亦不查;其餘(在 Claude Code 重新登入過、該帳號尚無槽位或其憑證已無效、兩個帳號先後於一分鐘內登入)於寫入槽位之前以該權杖查一次(連網,唯讀,不換新,最多 10 秒;查詢期間不持槽位鎖,自動輪換仍持有輪換鎖,其間另一次輪換為 `busy`;查得之後憑證又變者再查一次).各操作依查得結果之處置見〈切換失敗與重試〉之「認定之查證」.可用 `opt.funGetQuota` 換成其他來源,其要求見〈程式〉.
+- **使用中之登入屬於另一帳號**(全域設定記甲,而權杖屬於乙):維持登入把它存回乙之槽位,取代另一次登入者先備份;乙沒有槽位或槽位讀不到者備份為 `_backup/kept-live-credentials.json.<時間>.bak`(同一次登入只留最新之一份,見下〈備份〉,故長期如此亦不擠掉其他帳號之備份).全域設定不動,故 Claude Code 仍顯示甲而實際使用乙.處置:要使用甲,執行 `node claudeSwitch.mjs <甲>`;甲沒有槽位、槽位讀不到、其登入已不可用,或已標記「可能過期」者(見〈外部切換偵測〉),切換過去必遭拒絕,須先執行 `node claudeLogin.mjs <甲>`:此時警告與指令之輸出皆不建議切換到甲,該列另分別帶 `noSlot: true`、`unreadable`(檔名)、`relogin: true`、`stale: true`;要繼續使用乙,執行 `node claudeSwitch.mjs <乙>`,只更正全域設定;乙沒有槽位或槽位讀不到者先執行 `node claudeLogin.mjs <乙>`,或(沒有槽位者)切換到要使用之帳號.切換一律先保住使用中之登入.
+- **已核對為最新**:使用中憑證與槽位相同者,每換一次帳號只記一次(改寫該槽位之 `meta.json`,不改憑證,不印不記日誌);其後於 Claude Code 內改登另一帳號時,該槽位不標記「可能過期」而可直接切換回來(見〈外部切換偵測〉).
+- **何時執行**:`claudeRotate.mjs --interval`(`startRotateClaude`)自啟動起每滿 10 分鐘,於該次檢查之後順帶執行一次,不必另行設定;單次之 `claudeRotate.mjs` 不執行.沒有常駐自動輪換者,以排程每 10 分鐘呼叫 `claudeKeep.mjs`,或以 `--interval` 常駐(一台一個;執行中才啟動自動輪換者,其間略過).兩種常駐者皆只印有動作、須處置或內容改變者.
+- **須重新登入者**:`claudeKeep.mjs` 以離開碼 `5` 結束並逐帳號寫明處置,`claudeList.mjs` 於該列標 `[須重新登入]`:使用中者於 Claude Code 執行 `/login`,其餘執行 `node claudeLogin.mjs <email>`(會開瀏覽器,須由使用者操作).使用中之登入被清空而其槽位仍可用者,`claudeList.mjs` 於該列標 `[使用中之登入已失效]`,兩個指令皆寫明另可執行 `node claudeSwitch.mjs <email>` 切換過去,不必重新登入;其槽位可能過期者註明到期後自動試換,讀不到者指出檔名.
+- **執行時間**:沒有待換新者不到一秒(須查權杖屬於哪個帳號時另加至多 10 秒).每個待換新之帳號實測約 3 至 15 秒:以約 2.5 秒完成之替身執行檔量得,處理器負載約四成時約 3.5 秒,更忙時 6 至 15 秒;**隨機器負載而變**,真實者另加網路往返.上限約 110 秒(等槽位鎖 20 秒、執行時限 60 秒、結束並確認整棵行程樹皆已結束 30 秒);行程清單列得慢或列不出者亦不逾此上限,只是警告未能確認.某帳號逾時者,同次其餘待換新者留待下次.**呼叫端自設時限者,請給[帳號數 × 110 秒]以上**,理由見下一點.
+- **不得強制結束**:換新中之行程(`claudeKeep.mjs`、常駐之 `claudeRotate.mjs`、呼叫 `keepClaude` 者)被強制結束時,Windows 上其所起之 Claude Code 隨之結束;恰在新權杖已核發而尚未寫入槽位者,舊權杖已作廢而新權杖遺失,**該帳號須重新登入**(下一次執行即回報 `relogin`).故呼叫端不得以過短之時限結束它;停止常駐者用 `--stop`;`claudeKeep.mjs`(單次與常駐)及常駐之 `claudeRotate.mjs` 收到 `SIGINT`(Ctrl+C)、`SIGTERM` 時,處理完進行中之帳號才結束,其間再收到者不中斷(Windows 之 `taskkill`、工作管理員不發送此訊號).
+- **中途被結束後之復原**:換新之前先於槽位根目錄留下 `_renewing-<槽位夾名>.json`(該帳號之帳號資訊與原有檔名,不含權杖),完成後移除.中途被結束者,下一次取得槽位鎖者(維持、切換、收錄、登入)據以恢復該槽位之 `.claude.json`、移除多出之檔,並清除寫到一半之暫存檔(其中可能為憑證之副本).復原之前 `claudeList.mjs` 可能標該槽位 `[讀不到 .claude.json]`,執行一次 `node claudeKeep.mjs` 即可.
+- **與切換互斥**:換新後舊權杖立即作廢,故換新、切換、收錄、登入以槽位鎖(`<槽位根>/_slots.lock`)互斥,見〈切換失敗與重試〉之 `SLOTS_BUSY`.等候期間不取 Claude Code 之鎖,不影響使用中之 Claude Code.寫入與刪除槽位內各檔之前,當場核對槽位鎖仍為自己持有;已被接手者(如電腦睡眠過久)其後不寫不刪,該帳號為 `failed`(`lock lost: _slots.lock`),由其後取得槽位鎖者復原.換新之子行程結束不了者,續持槽位鎖至其結束,至多 5 分鐘;此上限只在本行程仍在執行時成立:單次執行之 `claudeKeep.mjs` 結束後,該鎖於約 15 秒後判為殘留而可由他方接手.
+- **子行程**:工作目錄為空夾(免載入專案之 MCP 設定),不帶入 `CLAUDE`、`ANTHROPIC` 開頭之環境變數;其輸出不寫入日誌.結束後移除槽位內多出之檔與資料夾(換新之前即有者不動),`.claude.json` 恢復為只含 `oauthAccount`.
+- **備份**:換新被拒、換得之內容毀損或屬他帳號者,換新前(或所換得)之原文存於 `<槽位根>/_backup/renew-credentials.json.<時間>.bak`;使用中者存回時蓋掉之另一次登入(含無從確認是否同一次者)存為 `kept-credentials.json.<時間>.bak`;使用中之登入未存回槽位而須另留一份者(所屬帳號沒有槽位、槽位讀不到、認不出所屬,或見上〈比較新舊〉),維持與收錄將使用中之憑證存為 `kept-live-credentials.json.<時間>.bak`,切換者存為 `credentials.json.<時間>.bak`(認不出所屬而拒絕者同前).各檔名留 5 份.憑證之各種備份(含切換與收錄所留者)皆適用:既有備份與新存者為同一次登入(登入期限完全相同)而較舊或相同者,由新者取代,換新多次亦只占一份;既有者較新則兩份皆留.憑證沒有登入期限者無從認定是否同一次登入,每次換新各占一份,逾 5 份即刪去較早者.備份含權杖,請勿外傳.
+- **認不出使用中帳號**(有憑證而全域設定沒有帳號,且憑證無從辨認):先備份使用中之憑證,再於 `reason` 或 `warnings` 寫明備份之檔名與處置,切換與收錄拒絕時之訊息亦同.先以 `claudeLogin` 登入該帳號,使其槽位自有一份登入,再於 Claude Code 登入:後者會蓋掉使用中之登入.維持登入以 `accounts` 內 `state` 為 `unknown` 之一列回報(全域設定沒有帳號者,`email` 為空字串且列於最前),其餘帳號照常,執行一次之離開碼為 `1`.查得之帳號尚無槽位,而其 email 恰為另一帳號之槽位夾名者(後者之 email 已改),不得混為同一帳號,亦依此處置.憑證又沒有登入期限可與各槽位相較者,換新任一槽位皆可能使使用中者作廢,整次不換新(`action` 為 `error`).使用中之檔讀不到,或前一次切換未完成時,整次不動作並說明(`error` 或 `switch-incomplete`).
+- **已知限制**:憑證自帶帳號識別而與全域設定所記者不同時,維持登入不存回、不備份亦不換新這兩個帳號(`in-use`):同一狀態也出現於登入進行到一半之時.Claude Code 目前所寫之憑證不帶帳號識別,故只會見於以其他方式產生之憑證檔;以 `claudeSwitch` 切換一次即存回並更正.
 
 ### 切換後已開啟之 session
 整台換帳號(手動或自動輪換)後,已開啟之 session 能否接續取決於環境變數 `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG`(2026-12-18 實測):
@@ -105,9 +159,11 @@ node claudeAutostart.mjs --remove             //只印刪除指令, 不自行刪
 ### 外部切換偵測(槽位可能過期)
 以 VS Code 外掛或 `/login` 切換帳號不經本套件,切離之帳號最新之權杖未寫回其槽位;Claude Code 使用中會輪替 refresh token,之後以槽位換回該帳號即可能裝入已失效之權杖.
 
-- 本套件每次切換後記下使用中帳號(`<槽位根>/_active.json`,只含 email、帳號識別、時間與每次更新皆不同之隨機識別);`claudeList`、`claudeSwitch`、`claudeRotate`(每次檢查)與 `claudeCapture` 先比對使用中帳號與紀錄,不符即把**紀錄中之先前帳號槽位**標記「可能過期」,並更新紀錄.前一次切換停在寫入目標憑證之後,而其後以第三個帳號重新登入者,被切離的是該次切換之目標帳號:標記其槽位,切換時剛寫回之先前帳號槽位不標記.
+- 本套件每次切換後記下使用中帳號(`<槽位根>/_active.json`,只含 email、帳號識別、時間與每次更新皆不同之隨機識別);`claudeList`、`claudeSwitch`、`claudeRotate`(每次檢查)與 `claudeCapture` 先比對使用中帳號與紀錄,不符即把**紀錄中之先前帳號槽位**標記「可能過期」,並更新紀錄.前一次切換停在寫入目標憑證之後,而其後以第三個帳號重新登入者,被切離的是該次切換之目標帳號:標記其槽位,切換時剛寫回之先前帳號槽位不標記.先前帳號沒有槽位(含空夾或只剩 `meta.json`)者不必標記.其槽位讀不到、有憑證而沒有可用之帳號資訊,或標記寫不進去者:`claudeSwitch` 照常切換(前兩者一律標記;寫不進去者於 `warnings` 指名該帳號,請以 `claudeLogin` 重新登入,切往該帳號者仍以 `SLOT_STALE` 拒絕),其餘只警告而不更新紀錄,下次再判.
+- **查得使用中之登入屬於另一帳號者亦同**(〈維持各帳號之登入〉之查詢):全域設定所記之帳號實已被切離,維持登入、切換、自動輪換、收錄皆照上述標記其槽位(近期由維持登入存回或核對為最新者同樣不標記).此時全域設定仍記該帳號,維持登入不試換其槽位;以 `claudeSwitch` 切換一次(切往實際所屬之帳號者只更正全域設定)之後才照常試換.
 - `claudeList` 於該列標 `[可能過期]` 並印處置;`claudeSwitch`(`switchClaude`)拒絕切到該槽位(目前使用中者除外,**不設強制旗標**);`claudeRotate` 略過該候選,並於輸出與切換日誌註明.
-- 處置:請使用者重新登入該帳號(`node claudeLogin.mjs <email>`),或於該帳號使用中時執行 `node claudeCapture.mjs`;本套件切換時寫回該帳號亦清除標記.
+- 處置:請使用者重新登入該帳號(`node claudeLogin.mjs <email>`);該帳號再度成為使用中者而由本套件存回其槽位時,標記亦隨之清除.
+- 維持登入(見〈維持各帳號之登入〉)於該槽位之 access token 到期後自動試換一次:仍有效者即清除標記,已失效者改標 `[須重新登入]`.切離之前已由維持登入存回或核對為與使用中者相同,且該憑證距到期逾 10 分鐘者,槽位即為最新,不標記(以 Claude Code 不早於到期前 10 分鐘換新為前提);紀錄之後由槽位自己換新者亦不標記.
 - 限制:兩次本套件操作之間切走又切回(A→B→A)偵測不到;本套件首次看到之前就發生之切換偵測不到.
 
 ### 切換失敗與重試
@@ -118,18 +174,36 @@ node claudeAutostart.mjs --remove             //只印刪除指令, 不自行刪
 | 使用中帳號之紀錄(`_active.json`)存在而讀不到(訊息為 `can not read _active.json (code …)`),備份全域設定失敗,寫不進下述之標記,或全域設定之內容不是 JSON 物件(含 `null`) | 皆未動 | 排除原因後再切換 |
 | 憑證寫妥後更新下述之標記失敗,或寫入全域設定失敗 | 使用中憑證已還原為切換前之原文(切換前沒有憑證檔者,移除剛寫入之檔),以原錯誤拒絕 | 排除原因後再切換 |
 | 上一列之還原亦失敗 | 不一致:使用中憑證為目標帳號,全域設定仍為原帳號;錯誤之 `code` 為 `SWITCH_INCOMPLETE`,`cause` 為原錯誤 | 對同一目標再執行一次切換 |
-| 持鎖期間鎖被他方接手(如行程停頓過久),或鎖之時間連續更新失敗已達其殘留判定(單次失敗只於稍後再更新) | 不再寫入該鎖所保護之檔;錯誤之 `code` 為 `LOCK_LOST`.此時已寫入目標憑證者,憑證鎖仍在即還原,否則為 `SWITCH_INCOMPLETE` | 再執行一次切換 |
+| 持鎖期間鎖被他方接手(如行程停頓過久),或鎖之時間連續更新失敗已達其殘留判定(單次失敗只於稍後再更新) | 不再寫入該鎖所保護之檔;錯誤之 `code` 為 `LOCK_LOST`.此時已寫入目標憑證者,憑證鎖仍在即還原,否則為 `SWITCH_INCOMPLETE`.槽位寫到一半者見下〈槽位之寫入次序〉 | 再執行一次切換(收錄、登入者重做該次動作;`loginClaude` 之錯誤帶 `staging`,該次登入仍在該暫存資料夾) |
 | 回讀核對失敗:兩份檔皆已寫入,而核對時讀不到檔(被他方占用等,已重試) | 皆已是目標帳號,使用中帳號之紀錄亦已更新;錯誤之 `code` 為 `SWITCH_UNVERIFIED`,`cause` 為原錯誤 | 以 `claudeList` 查看使用中帳號,通常不必重做 |
 | 回讀核對失敗:讀得到而使用中憑證不是目標帳號 | 核對前已被他方改寫;訊息為 `verify failed: …` | 以 `claudeList` 查看使用中帳號後再決定是否切換 |
-| 行程於寫入兩份檔之間被強制結束 | 不一致,同 `SWITCH_INCOMPLETE`;Claude Code 之四個鎖資料夾亦留在原位 | 等約 1 分鐘(逾鎖之殘留判定)再對同一目標執行一次切換;立即重試者會以 `lock busy` 拒絕 |
+| 行程於寫入兩份檔之間被強制結束 | 不一致,同 `SWITCH_INCOMPLETE`;Claude Code 之四個鎖資料夾與槽位鎖亦留在原位 | 等約 1 分鐘(逾鎖之殘留判定)再對同一目標執行一次切換;立即重試者會以 `lock busy` 拒絕 |
+| 槽位正由另一行程換新或寫入,等約 30 秒仍等不到(訊息為 `the account slots are being renewed or written by another process, please try again in a few minutes`) | 皆未動,槽位亦未動;錯誤之 `code` 為 `SLOTS_BUSY`(`captureClaude` 亦同;`rotateClaude` 為 `action: 'busy'`;`loginClaude` 等約 120 秒,該次登入留在 `staging` 所指之暫存資料夾) | 稍候再執行;換新一個帳號約 3 至 15 秒(隨機器負載而變),其子行程結束不了時至多約 5 分鐘(換新之行程已結束者,約 15 秒後即可接手) |
 | 未完成切換之標記毀損或讀不到 | 皆未動,槽位亦未動;錯誤之 `code` 為 `SWITCH_MARKER_UNREADABLE`,訊息指出檔名.拒絕之前已把使用中憑證與全域設定所記帳號之槽位憑證備份至 `<槽位根>/_backup/`(檔名同下述) | 依序:**①**於 Claude Code 以要使用之帳號重新登入;**②**前次切換之目標帳號(見切換日誌)若不是重新登入者,其槽位可能是舊權杖,**以 `claudeLogin` 重新登入該帳號**,或確認 `_backup/` 內之 `credentials.json.<時間>.bak`(取重新登入之前所備份者)屬該帳號後,蓋回其槽位之 `.credentials.json`;**③**最後才自槽位根目錄刪除該檔並切換.略過①者,使用中憑證會當成全域設定所記帳號之憑證存入其槽位;②移到③之後者,③若正是切往該帳號,裝入使用中者即為舊權杖,下次切離時又蓋回②所處置之槽位 |
-| 槽位內之檔讀不到、不是合法 JSON 或內容不是物件(含 `null`) | 皆未動;訊息為 `can not read …`、`can not parse …` 或 `invalid …: must be a JSON object`,只帶檔名 | 以 `claudeList` 查看哪個槽位標 `[讀不到 <檔名>]`;該帳號使用中者執行 `claudeCapture` 即重建,否則以 `claudeLogin` 重新登入該帳號 |
+| **目標帳號或使用中之登入所屬帳號**之槽位內有檔讀不到、不是合法 JSON、內容不是物件(含 `null`)或沒有可用之帳號資訊(`oauthAccount` 不存在,或其 `emailAddress` 不是 email) | 皆未動;訊息含 `slot <槽位夾名>: can not read …`、`can not parse …`、`invalid …: must be a JSON object` 或 `… has no account profile (oauthAccount)`,只帶檔名 | 以 `claudeLogin` 重新登入訊息所指之帳號,不論其是否使用中;為使用中帳號者,使用中之憑證已先備份,訊息寫明檔名(為目標帳號者於取得鎖之前即拒絕,未備份).其他帳號之槽位讀不到者不影響切換,只於 `warnings` 註明(`slot <槽位夾名> skipped: <檔名> can not be read`) |
+| 須查證使用中憑證屬於哪個帳號而查不到(離線、逾時等),且為自動輪換(給了 `expectFrom`) | 皆未動;錯誤之 `code` 為 `OWNER_UNCONFIRMED`(`rotateClaude` 為 `action: 'owner-unconfirmed'`) | 連線恢復後於下次檢查再試;急需者手動切換 |
+| 同上而為手動切換,只憑全域設定之 email 認定,又有槽位之憑證檔讀不到(它可能正是所屬者) | 皆未動,使用中之憑證已先備份;訊息為 `can not identify the live account while a slot can not be read (…); a copy of its credentials was kept in …` | 連線恢復後再切換,或先以 `claudeLogin` 重新登入該槽位之帳號 |
+| 認不出使用中之憑證屬於哪個帳號(憑證自帶之帳號識別與各槽位、全域設定皆不符,或全域設定沒有帳號而又查不到) | 皆未動,使用中之憑證已先備份;訊息同上而不含槽位名(`claudeCapture`、`claudeKeep` 亦同此訊息) | 先以 `claudeLogin` 登入該帳號,使其槽位自有一份登入,再於 Claude Code 登入或切換 |
+| 目標帳號沒有槽位(槽位夾為空或只剩 `meta.json` 者同)、槽位之憑證無效,或登入已過期(訊息為 `target account not found in slots: …`、`target slot has invalid credentials: …`、`target login has expired: …`) | 皆未動,槽位亦未動;取得鎖之前即拒絕,使用中之登入未存回亦未備份(目標槽位讀不到者同,見上) | 訊息指名須登入之帳號:執行 `node claudeLogin.mjs <帳號>` 後再切換.不要改於 Claude Code 執行 `/login`,該動作會蓋掉使用中之登入 |
+| 目標槽位標記「可能過期」,或本次應標記而寫不進去 | 皆未動,使用中之登入已存回所屬帳號之槽位(沒有槽位者已備份);錯誤之 `code` 為 `SLOT_STALE`.使用中之登入屬於另一帳號者,`warnings` 指名兩個帳號與存放處 | 以 `claudeLogin` 重新登入目標帳號 |
+| 收錄時查得使用中之憑證屬於另一帳號,或其權杖與另一帳號之槽位所存者相同(不必查) | 皆未動,使用中之憑證已存回實際所屬帳號之槽位(沒有槽位或槽位讀不到者已備份),不存入全域設定所記之帳號;後者之槽位標記「可能過期」;錯誤之 `code` 為 `OWNER_MISMATCH`,訊息指名實際所屬之帳號、存放處與處置 | 以 `claudeSwitch` 切換:切往實際所屬之帳號者繼續使用它(只更正全域設定),或切往要使用之帳號.實際所屬之帳號沒有槽位或槽位讀不到者,以 `claudeLogin` 登入它 |
 
 - **未完成切換之標記**:寫入目標憑證之前,先於槽位根目錄留下 `_switching-<憑證檔路徑之雜湊>.json`(`{ from, to, at, record, wrote: false }`,不含權杖;`record` 為當時使用中帳號紀錄之識別,沒有紀錄或其內容毀損者為空字串;紀錄存在而讀不到者不切換),憑證寫妥後改為 `wrote: true`,其後才寫全域設定,兩份檔皆寫妥或已還原後移除;故停在中途時,之後仍知道目標憑證是否已寫入、使用中憑證屬於哪個帳號.使用中憑證已還原而標記移除不了者,改回 `wrote: false`(其後不會再把使用中憑證認成目標帳號),並於切換日誌註明;自動輪換因而暫停,至下一次手動切換為止.
-- **使用中憑證屬於哪個帳號**(切換寫回槽位、`claudeCapture` 共用):依序為憑證之 `accountUuid`、原文與某槽位逐字相同、有標記、其 `wrote` 為 `true` 且全域設定之帳號仍為 `from` 者為其 `to`、全域設定之 email.全域設定之帳號已不是 `from`(他方已重新登入或補寫),或使用中帳號之紀錄於留下標記之後更新過(該次切換已了結,只是標記刪不掉;比對紀錄之識別,不比時刻,故不受時鐘回調影響)者,標記作廢並移除;沒有紀錄或讀不到者仍視為未完成.`claudeCapture` 於沒有未完成之切換時不讀其他槽位,直接存入全域設定所記之帳號,故其他槽位毀損不影響收錄,亦可用以重建自己毀損之槽位;有未完成之切換時,讀不到之槽位略過並於 `warnings` 註明.
-- **收錄覆寫槽位之前先備份**:所存槽位原有之憑證與使用中者不同時(同一帳號換發權杖後之收錄亦然),先存於 `<槽位根>/_backup/replaced-credentials.json.<時間>.bak`,與既有者相同時只留新存之一份,留最近 5 份;檔名與下述警告所指者不同,故反覆收錄不會擠掉後者.備份寫不進去即拒絕,槽位不動;原有之憑證讀不到者(已重試)仍重寫,並於 `warnings` 註明未留備份.
-- **對同一目標再執行一次即修復**:憑證存回目標帳號之槽位(不寫進先前帳號之槽位),先備份再補寫全域設定之 `oauthAccount`,`already` 仍為 `true`,`warnings` 有一筆 `global config oauthAccount was not the active account, rewritten`.直接切換至其他帳號亦可.此時 `claudeSwitch.mjs` 不受「可用帳號至少 2 個」之限制,照常執行所指定之切換(沒有未完成之切換者仍以離開碼 4 結束).
-- **有未完成之切換而只憑標記或全域設定之 email 認定者**(憑證不帶 `accountUuid` 且權杖已換發):離線無從分辨下列三種可能,故寫回槽位之前先把兩份原文存於 `<槽位根>/_backup/`:使用中憑證(`credentials.json.<時間>.bak`)與所認定帳號之槽位原有之憑證(`slot-credentials.json.<時間>.bak`),各留最近 5 份(剛寫入者一定保留,不因時鐘回調而被當成最舊者刪除;內容與既有者相同時亦重寫,故警告所指者為最近一份),`warnings` 另有一筆 `the last switch did not finish and …`,寫明認定為哪一個帳號與其後之處置;處置依警告來自切換或收錄而不同,見表下.備份含權杖,請勿外傳.
+- **槽位之寫入次序**(切換、收錄、維持、登入共用):帳號資訊、憑證、來源.原有之憑證不屬所寫之帳號者(別的帳號、毀損或不知屬誰),先移走再寫.故中斷於任一處者,槽位所存為該帳號之舊憑證、新憑證,或沒有憑證(列為須重新登入),不會成為一個帳號之憑證配另一個帳號之資訊.其後下一次維持登入即存回使用中之登入;仍未存回者(恰中斷於移走之後、寫入帳號資訊之前,或該槽位於中斷之前即讀不到),再收錄或登入一次即重建.
+- **使用中憑證屬於哪個帳號**(四種操作共用):依序為憑證之 `accountUuid`、權杖與某槽位所存者相同(見〈維持各帳號之登入〉之「權杖屬於哪個帳號之查詢」)、有標記、其 `wrote` 為 `true` 且全域設定之帳號仍為 `from` 者為其 `to`、全域設定所記之帳號(名稱見〈維持各帳號之登入〉之「帳號之名稱」).全域設定之帳號已不是 `from`(他方已重新登入或補寫),或使用中帳號之紀錄於留下標記之後更新過(該次切換已了結,只是標記刪不掉;比對紀錄之識別,不比時刻,故不受時鐘回調影響)者,標記作廢並移除;沒有紀錄或讀不到者仍視為未完成.其他槽位毀損不影響收錄,`claudeCapture` 亦可用以重建使用中帳號自己毀損之槽位(原有之憑證檔先備份;該檔讀得到而較新者不重建,須以 `claudeLogin` 重新登入);有未完成之切換時,讀不到之槽位於 `warnings` 註明.
+- **認定之查證**:憑證不帶 `accountUuid`,且本機檔案佐證不了上述認定者(判定見〈維持各帳號之登入〉之「權杖屬於哪個帳號之查詢」),寫入槽位之前先查一次該權杖屬於誰,依結果處置.所屬帳號之槽位夾為空或只剩 `meta.json` 者,視為沒有槽位:
+
+  | 查得 | 維持登入 | 切換 | 收錄 |
+  |---|---|---|---|
+  | 即所認定之帳號 | 存回(槽位所存者較新時不覆寫;取代另一次登入者先備份為 `_backup/kept-credentials.json.<時間>.bak`) | 同左,寫回該帳號之槽位;槽位為較新之登入而切往別處者,先備份使用中憑證(`_backup/credentials.json.<時間>.bak`)並警告 | 同左,存入;未覆寫者結果帶 `slotKept: true` 並警告 |
+  | 另一帳號,有其槽位 | 存回該帳號自己之槽位(判定與寫入同上),全域設定不動;不算失敗,`warnings` 指名兩個帳號與處置 | 同左;全域設定所記帳號之槽位之憑證不動,照常切換,`warnings` 指名兩個帳號,`from` 為實際所屬者 | 同左,再以 `OWNER_MISMATCH` 拒絕收錄為全域設定所記之帳號 |
+  | 另一帳號,沒有其槽位或槽位讀不到 | 使用中憑證備份為 `_backup/kept-live-credentials.json.<時間>.bak`,並警告;沒有槽位者請切換到要使用之帳號,或以 `claudeLogin` 登入該帳號,讀不到者以 `claudeLogin` 重新登入該帳號 | 使用中憑證備份為 `_backup/credentials.json.<時間>.bak`;沒有槽位者照常切換,並警告請以 `claudeLogin` 登入該帳號;讀不到者拒絕,處置同左 | 備份同維持登入,再以 `OWNER_MISMATCH` 拒絕 |
+  | 查不到 | 不存回(`unconfirmed`),下次再試 | 手動:照所認定者寫回,之前先把該槽位原有之憑證備份為 `_backup/unconfirmed-credentials.json.<時間>.bak`,並警告.自動輪換:不切換(`owner-unconfirmed`),下次檢查再試 | 存入全域設定所記之帳號(原有之憑證備份見下),並警告 |
+
+  查得為另一帳號者,全域設定所記帳號之槽位依〈外部切換偵測〉標記「可能過期」,故切換之目標即該帳號者以可能過期拒絕(`SLOT_STALE`;拒絕之前使用中之登入已存回或備份),先以 `claudeLogin` 重新登入.切換之目標即查得之帳號者,照「目前已是該帳號」處理,並更正全域設定之帳號資訊.
+- **收錄覆寫槽位之前先備份**:所存槽位原有之憑證與使用中者不同時(同一帳號換發權杖後之收錄亦然),先存於 `<槽位根>/_backup/replaced-credentials.json.<時間>.bak`,既有備份為同一份或同一次登入之較舊者由新存者取代,留最近 5 份;檔名與下述警告所指者不同,故反覆收錄不會擠掉後者.備份寫不進去即拒絕,槽位不動;原有之憑證讀不到者(已重試)仍重寫,並於 `warnings` 註明未留備份.
+- **對同一目標再執行一次即修復**:憑證存回目標帳號之槽位(不寫進先前帳號之槽位),先備份再補寫全域設定之 `oauthAccount`,`already` 仍為 `true`,`warnings` 有一筆 `global config oauthAccount was not the active account, rewritten`.直接切換至其他帳號亦可.此時 `claudeSwitch.mjs` 不受「可用帳號至少 2 個」之限制,照常執行所指定之切換(全部例外見〈何時用 / 不適用〉之前提).
+- **有未完成之切換而只憑標記或全域設定之 email 認定者**(憑證不帶 `accountUuid` 且權杖已換發;已查得其帳號者照上表,不在此列):離線無從分辨下列三種可能,故寫回槽位之前先把兩份原文存於 `<槽位根>/_backup/`:使用中憑證(`credentials.json.<時間>.bak`)與所認定帳號之槽位原有之憑證(`slot-credentials.json.<時間>.bak`),各留最近 5 份(剛寫入者一定保留,不因時鐘回調而被當成最舊者刪除;內容與既有者相同時亦重寫,故警告所指者為最近一份),`warnings` 另有一筆 `the last switch did not finish and …`,寫明認定為哪一個帳號與其後之處置;處置依警告來自切換或收錄而不同,見表下.備份含權杖,請勿外傳.
 
   | 可能 | 使用中憑證屬於 | 與警告所寫之帳號不同時,自 `_backup` 還原 |
   |---|---|---|
@@ -146,7 +220,8 @@ node claudeAutostart.mjs --remove             //只印刪除指令, 不自行刪
 
 - 位置:預設 `<槽位根>/_switch.log`(即 `~/.w-manage-ai/claude/_switch.log`,與 `_watch.log` 同夾);逾 1 MB 改名為 `_switch.log.1`(只留一份舊檔).
 - 程式庫以 `opt.switchLog` 改路徑,給 `false` 關閉(命令列無此旗標,一律用預設).
-- 內容:觸發來源(手動、輪換(單次)、輪換(監看)、程式庫呼叫)、from -> to、本機 Claude Code 版本、取鎖與各步驟之成敗、警告、失敗時之錯誤類別與代碼(取鎖失敗、鎖被接手者另附鎖檔名)、還原使用中憑證之結果、結束結果(已切換、未切換及原因、失敗);`claudeList`、`claudeRotate`、`claudeCapture` 偵測到外部切換時另記一行「外部切換偵測: …」;常駐監看因前一次切換未完成而暫停、恢復時各記一行.
+- 內容:觸發來源(手動、輪換(單次)、輪換(監看)、程式庫呼叫)、from -> to、本機 Claude Code 版本、查詢使用中之憑證屬於哪個帳號之結果(須查證時)、取鎖與各步驟之成敗、警告、失敗時之錯誤類別與代碼(取鎖失敗、鎖被接手者另附鎖檔名)、還原使用中憑證之結果、結束結果(已切換、未切換及原因、失敗);`claudeList`、`claudeRotate`、`claudeCapture` 偵測到外部切換時另記一行「外部切換偵測: …」;常駐監看因前一次切換未完成而暫停、恢復時各記一行.
+- 維持登入(含自動輪換所順帶者)之每個動作與失敗各記一行(`維持登入: 換新 b@x.com 成功`、`維持登入: 存回 a@x.com 成功`、`維持登入: b@x.com 須重新登入(登入憑證已不可用), 不再嘗試` 等);沒有動作者不記.使用中之登入屬於另一帳號者,存回時記一行 `維持登入: 存回 b@x.com 成功`(所屬之帳號).須重新登入、讀不到,以及使用中之登入屬於另一帳號而未寫入槽位者,常駐者於第一次見到時各記一行,其後狀態未變者不重複記(相同之失敗亦同);單次執行者只印於畫面,不記日誌(換新當次被拒者除外).
 - 不含任何權杖或憑證內容;帳號以 email 記.
 - 版本:`claude` 執行檔位於 VS Code 外掛資料夾者取自資料夾名(不起行程;該執行檔不存在者記「未知」),否則執行 `claude --version`(在取 Claude Code 之資料夾鎖之前,切換最多因此多等 5 秒;輪換時於其單一實例鎖內取得),取不到記「未知」.
 - 寫不進時照常切換,回傳之 `warnings` 多一筆 `switch log not written (code …)`.
@@ -164,15 +239,37 @@ node claudeAutostart.mjs --remove             //只印刪除指令, 不自行刪
 2026-01-01 10:00:00 [pid 1234] 提示: 環境變數CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1生效者, 已開啟之Claude Code session於新帳號接續; 未生效者, …. 本行程所見 CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1
 ```
 
+### 每月贈送之 API 額度
+Claude 之 Max 與 Ultra 訂閱每月另贈一筆 API 額度(Max 100 美元、Ultra 200 美元,每個付款週期重置,未用完即作廢;[官方說明](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers),2026-12-26 查).本套件記下使用者所見之餘額,減去其後記下之花費,推算各帳號現在還剩多少:
+
+```alias
+node claudeCredit.mjs --set a@x.com --amount 200 --remaining 120.75 --reset "2027-01-20 09:30"   //記下現在於 Billing 頁所見之總額、剩餘與重置時刻(依本機時區解讀)
+node claudeCredit.mjs --add a@x.com --usd 1.23                                                   //其後每花一筆即記一筆(美元)
+node claudeCredit.mjs                                                                            //逐帳號列出推算之剩餘
+// => a@x.com  剩 119.52 / 200 美元(推算)  重置: 2027-01-20 09:30(UTC+8)  依 2027-01-02 10:00(UTC+8) 所見
+node claudeCredit.mjs --remove a@x.com                                                           //移除該帳號之設定
+node claudeList.mjs --quota                                                                      //已設定之帳號, 於其額度列之後多印一列
+// =>     額度 API 贈送(每月): 剩 119.52 / 200 美元(推算)  重置: 2027-01-20 09:30(UTC+8)
+```
+
+- **為何不能自動查**:餘額只顯示於 Console(platform.claude.com)之 Billing 頁(〈促銷額度〉),官方沒有查詢介面.
+- **為何是上限**:只扣得到以 `--add`(`addClaudeCreditUsage`)記下之花費,於別處使用而沒有記下、或記為查不到金額(`usd: null`)者無從扣除.再看一次 Billing 頁並重新 `--set` 即校正:以新的時刻為起點,先前之花費不再計.
+- **多個帳號、多個組織如何分清楚**:每個訂閱方案只連結一個 Console 組織,每個組織只收一個方案之額度.以**該帳號**登入 Console,於 Billing 頁看促銷額度之重置期日與金額(該帳號有數個組織者逐一切換查看,只有所連結者有這筆額度),再以同一帳號之 email 記下.
+- **互動使用之 Claude Code 不適用這筆額度**,它與訂閱之 5 小時、7 天額度無關;故自動輪換、切換與維持登入都不看它,用完亦不影響切換.
+- **重置**:重置時刻一到即回到總額,只計該次重置後之花費.其後每月同日同時重置,該月沒有這一天者取月底,下個月仍回到原日.「同日同時」以 Billing 頁所示之當地時刻為準:時區取設定時之本機時區並一併存下(程式可另以 `timeZone` 指定),夏令時間開始或結束後當地時刻不變;該時刻恰因夏令時間開始而不存在者往後推移,因其結束而出現兩次者取較早.
+- **官方回覆餘額不足時**:以 `addClaudeCreditUsage(email, { usd: null, empty: true })` 記下,其後剩餘為 0,直到下一次重置或重新設定.
+- **帳號**:須為本機已知者(有槽位或使用中),以槽位夾名為名,不分大小寫;帳號之 email 其後改過者,給舊的或現在之 email 皆記於同一筆.槽位移除後設定**仍留著**(照樣列出、可記花費),以 `--remove` 移除;要重新設定則該帳號須先有槽位或為使用中.
+- **檔案**:設定存於 `<槽位根>/_credit.json`,花費逐筆附加於 `<槽位根>/_credit.jsonl`(不自動清理),只有帳號名稱、金額、時刻與時區,沒有金鑰、組織編號或權杖;多個行程可同時記.任一檔讀不到或內容不合者以錯誤回報(寫明檔名,花費檔另寫明列號),不當成沒有設定或沒有花費,亦不覆寫(沒有任何設定時不需要花費檔,故不讀它);此時 `claudeList.mjs --quota` 之其餘內容照常,只有該列印 `讀不到`.修正該檔,或刪除後依 Billing 頁重新 `--set`.
+
 ### 程式
 ```js
 import wma from 'w-manage-ai'
 
-//列出槽位與使用中帳號(switchable: 本機至少2個帳號, 且該帳號登入有效、未標記可能過期, 才可切換; 標記者另帶stale: true, 槽位內有檔讀不到或格式不合者另帶unreadable: 檔名)
+//列出槽位與使用中帳號(switchable: 本機至少2個帳號, 且該帳號登入有效、未標記可能過期, 才可切換; 標記者另帶stale: true, 須重新登入者另帶relogin: true, 使用中之登入已被清空者其帳號之列另帶signedOut: true與slotState而active為false, 槽位內有檔讀不到或格式不合者另帶unreadable: 檔名)
 let ls = await wma.listClaude()
 console.log(ls.map((s) => `${s.email}${s.active ? ' *' : ''}${s.switchable ? ' (可切換)' : ''}`))
 
-//另帶額度(唯讀查詢): 每列多quota與quotaState('ok'、'expired'、'error')
+//另帶額度(唯讀查詢): 每列多quota與quotaState('ok'、'expired'、'error'), 及apiCredit(每月贈送之API額度之推算, 未設定為null, 讀不到為{ error })
 let lq = await wma.listClaude({ withQuota: true })
 
 //檢查一次: 不給emails即取全部槽位, 門檻預設99.5; 可用帳號不足2個時回傳action 'single'(不動作; accounts為可用帳號數, slots為清單之帳號數)
@@ -188,18 +285,39 @@ let h = wma.startRotateClaude({
         console.log(r.action, r.from, r.to, r.usedPercent)
         // => keep a@x.com  54
     },
+    onKeep: (k) => { //每10分鐘順帶維持各帳號之登入之結果, 同keepClaude
+        console.log(k.accounts.map((a) => `${a.email}:${a.state}`).join(' '))
+        // => a@x.com:current b@x.com:renewed
+    },
 })
 //done於停止(手動或自動)並移除登錄後resolve
 let d = await h.done
 console.log(d.reason) // => 'switched'、'manual'、'requested'或'superseded'
 //手動停止(等進行中之檢查結束): await h.stop()
 
+//維持各帳號之登入一次(供排程或迴圈呼叫; startRotateClaude已順帶執行); 一個帳號失敗不影響其他, 只有參數無效時reject
+let k = await wma.keepClaude()
+for (let a of k.accounts) {
+    console.log(a.email, a.state, a.reason)
+    // => b@x.com renewed
+}
+let relogin = k.accounts.filter((a) => a.state === 'relogin') //須由使用者重新登入者
+
 //查詢與請求停止本機之監看者(以寫請求檔通知它自行結束, 不殺行程)
 let w = await wma.getWatchClaude() // => { pid, mode, threshold, intervalMs, startedAt, heartbeatAt, log } 或 null
 let s = await wma.stopWatchClaude() // => { ok, state: 'none'|'stopped'|'gone'|'timeout', watcher }
+
+//每月贈送之API額度: 記下Billing頁所見者, 其後每次花費記一筆, 列出推算之剩餘(不連網)
+await wma.setClaudeCredit('a@x.com', { amount: 200, remaining: 120.75, resetAt: '2027-01-20T09:30:00+08:00' }) //另可給seenAt(預設現在)、timeZone(預設本機時區)
+await wma.addClaudeCreditUsage('a@x.com', { usd: 1.23 }) //查不到金額者給usd: null; 官方回餘額不足者給empty: true
+let cs = await wma.listClaudeCredits()
+// => [{ email: 'a@x.com', amount: 200, remaining: 119.52, usedPercent: 40.24, resetAt: '2027-01-20T01:30:00.000Z', seenAt: '…', unknown: 0, empty: false, estimated: true }]
+await wma.removeClaudeCredit('a@x.com') // => { email: 'a@x.com', removed: true }
 ```
 
-測試或改接其他額度來源時,以 `funGetQuota` 注入額度(格式同 w-dispatch-ai 之 `getQuotaClaude`),例如虛擬「使用中帳號已達 100%」以驗證自動切換;以 `onTrace` 觀察每次檢查之事件(`start`、`check`、`result`、`error`、`heartbeat`、`wait`、`stop`).
+測試或改接其他額度來源時,以 `funGetQuota` 注入額度(格式同 w-dispatch-ai 之 `getQuotaClaude`),例如虛擬「使用中帳號已達 100%」以驗證自動切換;以 `onTrace` 觀察每次檢查之事件(`start`、`check`、`result`、`error`、`keep`、`heartbeat`、`wait`、`stop`).
+
+注入之 `funGetQuota` 亦供維持登入、切換、自動輪換與收錄查詢使用中之權杖屬於哪個帳號(何時查見〈維持各帳號之登入〉;`switchClaude`、`captureClaude` 亦接受此參數):此時以 `funGetQuota('', { useProfile: true, timeoutMs, configDir })` 呼叫(`configDir` 只在設定資料夾由 `opt` 或環境變數指定時才給),只看回傳之 `email`.**該值須為該權杖實際所屬之帳號,不得取自本機檔案;查不到即回空字串**:它決定是否改寫槽位,填錯會把一個帳號之權杖存進另一個帳號之槽位.只供額度而不知帳號之來源,須查證時即為查不到,自動輪換因而不切換.
 
 ## 事件通知(本機)
 
@@ -330,6 +448,38 @@ await hub.stop()
 
 ## Breaking changes
 
+After 1.0.24:
+- New: `keepClaude` and `claudeKeep.mjs` keep the login of every stored account usable. `startRotateClaude` (`claudeRotate.mjs --interval`) now does the same every 10 minutes, right after a check: it runs `claude mcp list` for accounts that are not in use and whose access token has expired, and writes to the slots. There is no option to turn it off. A single `rotateClaude` does not do this. The result of each run is passed to `opt.onKeep`, and `claudeRotate.mjs` prints what was done or needs attention.
+- `keepClaude`, `switchClaude`, `rotateClaude` and `captureClaude` may ask once which account the live token belongs to before they write it to a slot (`getQuotaClaude` with `useProfile`, read only, up to 10 seconds). The slot lock is not held meanwhile; `rotateClaude` keeps its own rotation lock, so another rotation gets `busy`. They ask only when the credentials carry no account id and the local files can not show the owner: the account has no slot, its slot has no usable credentials, the login in it does not end at exactly the same time as the live one, or the login in another slot ends within a minute of the live one. When a slot holds the same token as the live credentials, the owner is known without asking: other content of the file does not matter, and a slot whose `.claude.json` or `meta.json` can not be read is compared as well. Everything else still works offline. `switchClaude` and `captureClaude` accept `opt.funGetQuota` for this. If you pass your own `funGetQuota`, the `email` it returns must be the real owner of the token, or an empty string when unknown.
+- The four operations handle the login in use in the same order: find out which account it belongs to, compare it with the slot of that account, save it there (or keep a copy in `_backup`), and only then do their own part. So when `switchClaude` refuses the target after it has taken the locks, or `captureClaude` rejects, a login whose owner is known has already been saved or copied, and the message or `warnings` say where. Four kinds of target are refused before any lock is taken, and nothing is saved or copied then: a target without a slot, with invalid credentials, with an expired login, or with a slot that can not be read.
+- `switchClaude`: the messages for a target without a slot, with invalid credentials or with an expired login now name the account and the command, for example `target account not found in slots: run claudeLogin b@x.com to add it first`. They used to end with `please run login first` or `please run login again`. In the same way, `rotateClaude` and `startRotateClaude` now report accounts in `emails` that have no slot as `accounts not found in slots: run claudeLogin for each of them first`; the accounts are listed in `missing` as before.
+- Copies of credentials in `_backup`: under every file name, a new copy now replaces the older copies of the same login (the login ends at exactly the same time and the access token expires earlier or at the same time), because their tokens no longer work once it was renewed. A copy that is newer than the one being written stays. The last 5 of each file name are kept as before. Credentials without the end date of the login can not be matched this way, so each renewal of them takes one of the 5.
+- When the live token belongs to another account than the one in the global config, `switchClaude`, `keepClaude` and `captureClaude` save it to the slot of its real owner, unless that slot holds something newer; another login that is replaced there is copied to `_backup` first (`kept-credentials.json.<time>.bak`). When that account has no slot (an empty slot folder, or one with only `meta.json`, counts as none) or its slot can not be read, the live credentials are copied to `_backup` instead (`credentials.json.<time>.bak` by `switchClaude`, `kept-live-credentials.json.<time>.bak` by the other two). The credentials in the slot of the account in the global config are left as they are. `switchClaude` names both accounts in `warnings` and returns the real owner as `from`. `keepClaude` leaves the global config as it is; the row of that account has `reason: 'the live login belongs to another account'` and `state` `saved`, `current`, `slot-newer` or `no-slot` for what was done, this does not count as a failure, and `warnings` says which account to switch to. That row also has `noSlot: true` when the account in the global config has no slot, `unreadable` (the file name) when its slot can not be read, and `relogin: true` when the login in its slot can not be used any more. A switch to it would be refused then, or when it is marked `stale`, so the warning only suggests to switch to the real owner, and says that this account has to sign in with `claudeLogin` first. `captureClaude` then rejects with `code: 'OWNER_MISMATCH'`; the message says where the login was saved and what to do next. `switchClaude` and `captureClaude` used to save the token into the slot of the account in the global config.
+- In that case the slot of the account in the global config is marked as possibly stale, the same as after a change outside this package, unless `keepClaude` recently found it to be up to date. `switchClaude` to that account is then refused (`SLOT_STALE`) until it has signed in again with `claudeLogin`.
+- When the owner has to be asked and nobody answers (offline, time limit), `switchClaude` goes on as before, but first copies the credentials the slot had to `_backup` (`unconfirmed-credentials.json.<time>.bak`, the last 5 are kept) and says so in `warnings`; it refuses when the credentials file of a slot can not be read either. When it is not possible to tell which account the live credentials belong to at all, `switchClaude` and `captureClaude` reject, after a copy of them was kept in `_backup` (`kept-live-credentials.json.<time>.bak`); the message names that file and says what to do. With `expectFrom` it rejects with `code: 'OWNER_UNCONFIRMED'`: `rotateClaude` then returns the new `action: 'owner-unconfirmed'` without switching, and `claudeRotate.mjs` run once exits with 1. `captureClaude` saves as before and adds a warning.
+- `rotateClaude` puts what an interrupted renewal left in order before it decides. A slot of the active account that can not be read still makes every check reject, before any quota is queried. `action: 'changed'` is also returned when the chosen account turns out to be the one in use, and only the global config had to be corrected (see `reason`).
+- `switchClaude`: a target slot with credentials but no usable account profile (no `oauthAccount`, or its `emailAddress` is not an email address) is refused with `slot <slot folder>: .claude.json has no account profile (oauthAccount)`. Without `oauthAccount` it used to be reported as not found; without an email address the switch used to succeed and write that profile to the global config. Such a slot counts as unreadable everywhere. A slot folder that is empty, or has only `meta.json`, counts as no slot, also for the account in the global config: `keepClaude` does not write into it (`no-slot`), `switchClaude` and `captureClaude` may create the slot there.
+- `switchClaude` no longer stops when the slot of the account that was left can not be marked as possibly stale (for example `meta.json` is read-only): it goes on and names that account in `warnings`. A switch to that account itself is still refused with `SLOT_STALE`.
+- `captureClaude` does not overwrite a slot that holds something newer than the live credentials (a later login, or the same login renewed since): the result then has `slotKept: true` and a warning, and `claudeCapture.mjs` says that nothing was overwritten. It used to overwrite it after a copy was made.
+- `captureClaude` also reads the other slots, to compare when their logins end. A slot that can not be read does not stop it. When it rejects with `OWNER_MISMATCH` after it had something to warn about, the error has `warnings`, and `claudeCapture.mjs` prints them after the reason.
+- `claudeRotate.mjs --interval`: after Ctrl+C (`SIGINT`, `SIGTERM`) it prints that it stops once the account being renewed is done, and pressing it again does not interrupt it. The second one used to end the process at once.
+- Do not kill a process that is renewing (`claudeKeep.mjs`, `claudeRotate.mjs --interval`, or your own caller of `keepClaude`). On Windows its Claude Code child ends with it, and if the new token was issued but not yet written, that account has to sign in again. Stop watchers with `--stop`, and allow at least 110 seconds per account in your own time limit.
+- An account is now recognised by its `accountUuid`, and its name is the name of its slot folder in every result (`listClaude`, `getActiveClaude`, `switchClaude`, `rotateClaude`, `keepClaude`, `captureClaude`, `loginClaude`). When the email address of an account has changed, its login still goes to its old slot folder: no second slot is made, and a slot of another account whose folder has the new address is not touched. An account without a slot is named by the email address in the global config. When either side has no `accountUuid`, email addresses are compared as before. `getActiveClaude` used to return the address in the global config, and `claudeLogin` used to make a new slot for the new address. `switchClaude` (target and `expectFrom`) and `emails` of `rotateClaude` accept the folder name or the current address. `rotateClaude` counts two slots of the same account in the list as one.
+- `keepClaude`: when the global config has no account and the owner of the live login can not be identified, `accounts` starts with a row `{ email: '', active: true, state: 'unknown', reason }`. The other accounts are still handled, and `claudeKeep.mjs` run once exits with `1`.
+- The files of a slot are written in a new order: `.claude.json`, `.credentials.json`, `meta.json`. Credentials in the slot that do not belong to the account being written are removed first. A write that is cut off halfway no longer leaves a slot that can not be read, unless it could not be read before. When `loginClaude` can not finish writing the slot, the error has `staging`, whatever the reason.
+- Everything that writes a slot (`switchClaude`, `captureClaude`, `loginClaude`, renewing) now takes a new lock, `_slots.lock` in the slots root. `switchClaude` and `captureClaude` wait for it for up to about 30 seconds, then reject with `code: 'SLOTS_BUSY'`; nothing has changed then. `rotateClaude` returns `action: 'busy'` with that `reason`. `loginClaude` waits for up to about 120 seconds, then rejects with the same `code` and `staging` (the folder that holds the finished login).
+- A process that is killed during a switch leaves `_slots.lock` behind as well: the next switch waits for it for about 15 seconds. A process that is killed while it renews leaves `_renewing-<slot>.json` (no tokens): whoever takes the slot lock next puts the slot in order again.
+- `stopWatchClaude` (and `--stop`) now waits up to 120 seconds by default instead of 30, because a watcher finishes the account it is renewing first. The `request` trace event has the new key `timeoutMs`.
+- `switchClaude` only needs the slots of the target and of the active account to be readable. An unreadable slot of another account used to stop the switch; it is now listed in `warnings`. Messages about a slot file start with `slot <slot folder>: `.
+- `switchClaude` no longer writes the live credentials back into the slot of the active account when that slot holds something newer: a login that ends more than 1 day later than the live one, or that ends later and whose access token expires later too (that account was signed in again with `claudeLogin`), or the same login with a later access token (it was renewed since). The old credentials used to overwrite the new ones. When the slot holds a newer login and the switch goes to another account, the live credentials are copied to `_backup` first (`credentials.json.<time>.bak`), and `warnings` says so. When the slot holds a different login that is not newer, it is copied to `_backup` first (`kept-credentials.json.<time>.bak`). When the live credentials or the ones in the slot do not say when the login ends, the access token that expires later counts as the newer one here, in `keepClaude` and in `captureClaude`; whichever of the two is not in the slot afterwards is copied to `_backup`, because it can not be told whether they are of the same login. When the target is the active account itself, the result then has `slotKept: true` and a warning.
+- `rotateClaude` with `emails`: an account whose slot has no complete credentials is now skipped (candidate `state: 'invalid-credentials'`). It used to be reported as a missing slot, which stopped the whole list. An account without a slot is still refused. An account that is not in use and whose slot can not be read is skipped as well (candidate `state: 'unreadable'`); it used to stop every check.
+- `listClaude`: a row has the new key `relogin: true` when the login can not be used any more (expired, or the credentials are empty), and `claudeList.mjs` prints `[須重新登入]` with what to do. When Claude Code has cleared the live credentials, the row of that account has `signedOut: true` (and `active: false`) and `slotState` (`usable`, `stale`, `unreadable` or `relogin`): switch to it if it is `switchable`, otherwise sign in again; a slot that is possibly stale is tried once by `keepClaude` after its access token has expired. A slot folder without credentials, or with credentials but no account profile, is now listed (`relogin` or `unreadable`) instead of being left out.
+- `startRotateClaude`: new trace event `keep`. When the first check finds fewer than 2 usable accounts and a slot is marked as possibly stale, it renews once and checks again before it reports `single`.
+- When the active account is changed outside this package, the slot of the account that was left is no longer marked as possibly stale if `keepClaude` saved the live credentials into it, or found them to be the same as the slot, after that account became active and its access token is still valid for more than 10 minutes, or if `keepClaude` renewed it since then.
+- Exit code `5` of `claudeKeep.mjs` means that an account has to sign in again (`EXIT.relogin`); `1` includes an account whose slot can not be read, and a live login whose owner can not be identified (`unknown`).
+- New: `setClaudeCredit`, `addClaudeCreditUsage`, `listClaudeCredits`, `removeClaudeCredit` and `claudeCredit.mjs` keep track of the monthly API credit of each subscription account. What is left is an estimate, computed from the balance you saw on the Billing page of the Console and the spending recorded since then. With `withQuota`, each row of `listClaude` has the new key `apiCredit` (`null` when nothing was set, `{ error }` when the files can not be read), and `claudeList.mjs --quota` prints one more line for accounts that have it set. Switching, rotation and renewing do not look at it.
+- When you update: stop a running watcher first (`node claudeRotate.mjs --stop`) and start it again afterwards. An older version does not take the new lock, so it could switch to credentials that are just being renewed. The same holds for any script of your own that renews the slots.
+
 After 1.0.23:
 - `switchClaude` backs up the global config and builds its new content before it writes the target credentials. If either fails, the switch is refused and neither live file has changed.
 - `switchClaude` refuses a global config whose content is not a JSON object (`invalid global config: must be a JSON object`).
@@ -347,7 +497,7 @@ After 1.0.23:
 - `captureClaude` copies the credentials it replaces in the slot to `_backup` (`replaced-credentials.json.<time>.bak`, the last 5 are kept) first when they differ from the live ones (also when the same account only got a new token). If that copy can not be written, it rejects and the slot stays as it was; if the old credentials can not be read, the slot is still written and `warnings` says that no copy was kept.
 - Each record in `_active.json` has a new key `id`, a random value that changes with every update. An unfinished switch counts as settled once that record has been updated since; the time in it is not compared. Records without `id` are still read.
 - After an unfinished switch that had written the target credentials, a sign-in to a third account marks the slot of the account that switch was going to as possibly stale. It used to mark the previous account, whose slot had just been saved.
-- A slot with a file that can not be read, is not valid JSON or does not contain an object (`null` included) no longer makes `listClaude` fail: its row has the new key `unreadable` (the file name), `email` is the folder name, `switchable` is `false`, and with `withQuota` the quota error is `'unreadable-slot'`. `switchClaude` and `rotateClaude` still refuse, now with a fixed message where `null` used to end in a `TypeError`; `loginClaude` likewise for the files of its staging folder.
+- A slot with a file that can not be read, is not valid JSON or does not contain an object (`null` included) no longer makes `listClaude` fail: its row has the new key `unreadable` (the file name), `email` is the folder name, `switchable` is `false`, and with `withQuota` the quota error is `'unreadable-slot'`. `switchClaude` and `rotateClaude` still refuse, and the message says to sign in to that account again with `claudeLogin`, whether it is in use or not; it is a fixed message where `null` used to end in a `TypeError`; `loginClaude` likewise for the files of its staging folder.
 - `switchClaude` updates the record of the active account before it reads the live files back. If they can not be read back after the usual retries, the error has `code: 'SWITCH_UNVERIFIED'` (it used to be the read error, and the previous slot was then marked stale).
 - One failed update of the time of a lock no longer counts as losing the lock: it is updated again later, and `LOCK_LOST` is thrown only when the lock is gone, belongs to another process, or could not be updated for its whole stale time. The lock is then still removed at the end if it is our own. A check or removal that fails while a lock is released is retried for a moment; a lock that is still left behind is named in `warnings` (`lock not released: …`).
 - Starting a watcher when the slots root is not writable now fails after the usual wait with `can not create lock _watch.lock (code X)`; it used to retry without a limit and block the process.

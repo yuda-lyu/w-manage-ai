@@ -3,12 +3,13 @@ import fs from 'fs'
 import path from 'path'
 import assert from 'assert/strict'
 import WManageAi from '../src/WManageAi.mjs'
+import { writeSlot } from '../src/claudeStore.mjs'
 import { runListCli } from '../src/cliList.mjs'
 import { createFixture, cred, profile, win } from './tools/claudeFixture.mjs'
 import { sysErr, createStubs } from './tools/faultFixture.mjs'
 
 
-//槽位內任一檔毀損(不是合法JSON, 或內容不是物件, 如null)時之行為: 收錄不受影響並可修復自己之槽位, 列表標為讀不到而不使整份失敗, 切換以固定訊息拒絕而不動使用中之檔; 皆不外洩原始錯誤
+//槽位內任一檔毀損(不是合法JSON, 或內容不是物件, 如null)時之行為: 收錄不受影響並可修復自己之槽位, 列表標為讀不到而不使整份失敗; 切換只須目標與使用中帳號之槽位可讀, 否則以帶槽位名之固定訊息拒絕而不動使用中之檔, 其餘槽位讀不到者為警告; 皆不外洩原始錯誤
 //全程用假憑證與暫存資料夾
 
 
@@ -68,18 +69,6 @@ let cutHalf = async () => {
     restore()
 }
 
-//spyReads, 記下對各槽位檔之讀取
-let spyReads = () => {
-    let reads = []
-    let real = stub(fs, 'readFileSync', (f, ...a) => {
-        if (/[\\/][a-z]@x\.com[\\/]/.test(String(f))) {
-            reads.push(path.relative(fx.opt.slotsRoot, String(f)))
-        }
-        return real(f, ...a)
-    })
-    return reads
-}
-
 
 describe('unit-slotFiles', function() {
     this.timeout(60000)
@@ -97,7 +86,7 @@ describe('unit-slotFiles', function() {
 
     describe('收錄', function() {
 
-        it('自己或他人之槽位毀損任一檔(憑證、帳號資訊、來源)皆可收錄, 不帶警告: 自己之槽位三檔重建(原有之憑證先備份, 毀損者亦照原文), 他人之槽位不動; 憑證帶不帶accountUuid皆同', async function() {
+        it('自己或他人之槽位毀損任一檔(憑證、帳號資訊、來源)皆可收錄, 不帶警告: 自己之槽位三檔重建(原有之憑證先備份, 毀損者亦照原文), 他人之槽位不動; 憑證帶不帶accountUuid皆同, 只有自己之槽位沒有可比對之憑證者須問一次該權杖屬於誰', async function() {
             for (let uuid of [true, false]) {
                 for (let n of ['a', 'b']) {
                     for (let file of FILES) {
@@ -107,8 +96,10 @@ describe('unit-slotFiles', function() {
                             fs.writeFileSync(slotFile(n, file), text)
                             let others = [slotText('b'), slotText('c')]
                             let old = slotText('a')[0]
-                            let r = await captureClaude(fx.opt)
+                            fx.asks.length = 0
+                            let r = await captureClaude({ ...fx.opt, funGetQuota: fx.asker('a') })
                             assert.deepEqual([r.email, r.slotDir, r.warnings], ['a@x.com', path.join(fx.opt.slotsRoot, 'a@x.com'), []], label)
+                            assert.equal(fx.asks.length, !uuid && n === 'a' && file === '.credentials.json' ? 1 : 0, label)
                             let [credText, profileText, metaText] = slotText('a')
                             assert.equal(credText, read(credPath()), label)
                             assert.deepEqual([JSON.parse(profileText), JSON.parse(metaText).source], [{ oauthAccount: profile('a') }, 'capture'], label)
@@ -119,11 +110,15 @@ describe('unit-slotFiles', function() {
             }
         })
 
-        it('沒有未完成之切換者只讀所存槽位之憑證(供備份), 不讀其他槽位; 憑證與全域設定之accountUuid不同者照舊拒絕, 不備份', async function() {
-            await listClaude(fx.opt) //先建立使用中帳號之紀錄, 其後之偵測不需判定
-            let reads = spyReads()
-            await captureClaude(fx.opt)
-            assert.deepEqual(reads, [path.join('a@x.com', '.credentials.json')])
+        it('其他槽位正被占用而讀不到者不影響收錄; 憑證與全域設定之accountUuid不同者照舊拒絕, 不備份', async function() {
+            let real = stub(fs, 'readFileSync', (f, ...a) => {
+                if (String(f) === slotFile('b', '.credentials.json')) {
+                    throw sysErr('EBUSY')
+                }
+                return real(f, ...a)
+            })
+            let r = await captureClaude(fx.opt)
+            assert.deepEqual([r.email, r.warnings, slotText('a')[0]], ['a@x.com', [], read(credPath())])
             restore()
             fs.writeFileSync(credPath(), cred('b9', { accountUuid: 'uuid-b' }))
             let before = [slotText('a'), backups()]
@@ -131,11 +126,11 @@ describe('unit-slotFiles', function() {
             assert.deepEqual([slotText('a'), backups()], before)
         })
 
-        it('重寫槽位之前備份其原有之憑證: 內容相同或尚無槽位者不備份, 與既有備份相同者移為最近一份而不重複, 只留最近5份; 檔名與猜測警告所指者不同', async function() {
+        it('重寫槽位之前備份其原有之憑證: 內容相同或尚無槽位者不備份, 與既有備份相同者移為最近一份而不重複, 只留最近5份(各為不同次之登入); 檔名與猜測警告所指者不同', async function() {
             let first = slotText('a')[0]
             let texts = []
             for (let i = 1; i <= 7; i++) {
-                let text = cred(`a${i}`, { accountUuid: 'uuid-a' })
+                let text = cred(`a${i}`, { accountUuid: 'uuid-a', refreshTokenExpiresAt: JSON.parse(first).claudeAiOauth.refreshTokenExpiresAt + i * 86400000 })
                 fs.writeFileSync(credPath(), text)
                 assert.deepEqual((await captureClaude(fx.opt)).warnings, [])
                 assert.equal(slotText('a')[0], text)
@@ -175,15 +170,15 @@ describe('unit-slotFiles', function() {
                 }
                 let r = await switchClaude('c@x.com', fx.opt)
                 assert.equal(r.warnings.length, via === '切換' ? 1 : 0)
-                let replaced = [slotText('c')[0]]
+                let texts = []
                 for (let i = 1; i <= 6; i++) {
                     let text = cred(`c${i}`, { accountUuid: undefined })
                     fs.writeFileSync(credPath(), text)
                     assert.deepEqual((await captureClaude(fx.opt)).warnings, [], `${via} 第${i}次`)
-                    replaced.push(text)
+                    texts.push(text)
                 }
                 assert.deepEqual([backups('credentials.json'), backups('slot-credentials.json')], [[live], [bText]], via)
-                assert.deepEqual(backups(), replaced.slice(-6, -1), via)
+                assert.deepEqual(backups(), [...(via === '收錄' ? [bText] : []), texts.at(-2)], `${via}: 同一次登入之換發只留最新一份, 不擠掉b之槽位原有者`)
             }
         })
 
@@ -246,7 +241,7 @@ describe('unit-slotFiles', function() {
             assert.equal(read(slotFile('b', '.credentials.json')), read(credPath()))
         })
 
-        it('前一次切換未完成而須比對槽位: 毀損者略過並於警告註明槽位名與檔名, 其餘照常認定; 目標帳號之槽位本身毀損而認不出者以固定訊息拒絕, 不寫任何檔', async function() {
+        it('前一次切換未完成而須比對槽位: 毀損者略過並於警告註明槽位名與檔名, 其餘照常認定; 目標帳號(即使用中者所屬)之槽位本身毀損者備份使用中之憑證後以固定訊息拒絕, 各槽位與使用中之檔不動', async function() {
             put(false)
             await cutHalf()
             fs.writeFileSync(credPath(), cred('b9', { accountUuid: undefined }))
@@ -265,8 +260,19 @@ describe('unit-slotFiles', function() {
             fs.writeFileSync(slotFile('b', '.credentials.json'), 'null')
             fs.writeFileSync(slotFile('b', 'meta.json'), bText[2])
             let before = [slotText('a'), slotText('b'), slotText('c'), liveText()]
-            await assert.rejects(captureClaude(fx.opt), { message: 'can not identify the live account, please sign in with Claude Code again' })
+            await assert.rejects(captureClaude(fx.opt), { message: 'the slot of the account in use can not be read (slot b@x.com: invalid .credentials.json: must be a JSON object): a copy of its credentials was kept in the _backup folder of the slots root (kept-live-credentials.json.<time>.bak); sign in to b@x.com again with claudeLogin, then capture again' })
             assert.deepEqual([slotText('a'), slotText('b'), slotText('c'), liveText()], before)
+            assert.deepEqual(backups('kept-live-credentials.json'), [read(credPath())])
+        })
+
+        it('寫入槽位之函數(writeSlot): 帳號資訊沒有可用之email, 或憑證缺權杖者拒絕, 三檔皆不寫', function() {
+            let dir = path.dirname(slotFile('b', 'meta.json'))
+            let before = slotText('b')
+            for (let oauthAccount of [undefined, null, 'x', {}, { emailAddress: 5 }, { emailAddress: ' ' }, { emailAddress: 'b' }]) {
+                assert.throws(() => writeSlot(dir, { credText: cred('b', { accessToken: 'fake-at-new' }), oauthAccount, source: 'login' }), { message: 'invalid oauthAccount: emailAddress missing' }, JSON.stringify(oauthAccount))
+            }
+            assert.throws(() => writeSlot(dir, { credText: cred('b', { refreshToken: '' }), oauthAccount: profile('b'), source: 'login' }), /^Error: invalid credentials: /)
+            assert.deepEqual(slotText('b'), before)
         })
     })
 
@@ -279,6 +285,7 @@ describe('unit-slotFiles', function() {
                     for (let [text] of BADS) {
                         let label = `${n} ${file} ${text}`
                         put()
+                        fs.writeFileSync(credPath(), cred('a9', { accountUuid: 'uuid-a', expiresAt: Date.now() + 3600000 })) //夾具之期限自測試檔載入起算, 剩餘分鐘數須自此刻起算
                         fs.writeFileSync(slotFile(n, file), text)
                         let rows = await listClaude(fx.opt)
                         assert.deepEqual(rows.map((r) => [r.email, r.active, r.switchable, r.unreadable, Object.hasOwn(r, 'unreadable')]), ['a', 'b', 'c'].map((m) => [`${m}@x.com`, m === 'a', m !== 'a' && m !== n, m === n ? file : undefined, m === n]), label)
@@ -307,7 +314,7 @@ describe('unit-slotFiles', function() {
             assert.deepEqual(fx.calls, ['a@x.com', 'c@x.com'])
         })
 
-        it('命令列: 該列標[讀不到 檔名]並附處置, 離開碼0; 依處置收錄後恢復正常; 沒有毀損者無此字樣', async function() {
+        it('命令列: 該列標[讀不到 檔名]並附處置, 離開碼0; 重建後恢復正常; 沒有毀損者無此字樣', async function() {
             let run = async () => {
                 let out = []
                 let code = await runListCli([], { opt: fx.opt, out: (s) => out.push(s), err: (s) => out.push(s) })
@@ -318,7 +325,7 @@ describe('unit-slotFiles', function() {
             assert.equal(code, 0)
             let i = out.findIndex((s) => s.includes('a@x.com'))
             assert.ok(out[i].startsWith('* a@x.com  [不可切換][讀不到 .credentials.json]  方案:?'), out[i])
-            assert.equal(out[i + 1], '    該槽位內之檔讀不到或格式不合; 該帳號使用中者執行 node claudeCapture.mjs 即重建, 否則請使用者重新登入該帳號(node claudeLogin.mjs <email>)')
+            assert.equal(out[i + 1], '    該槽位內之檔讀不到或格式不合; 請使用者重新登入該帳號(node claudeLogin.mjs <email>)')
             assert.equal(out.filter((s) => s.includes('讀不到')).length, 2)
             await captureClaude(fx.opt)
             let [code2, out2] = await run()
@@ -329,24 +336,119 @@ describe('unit-slotFiles', function() {
 
     describe('切換與輪換', function() {
 
-        it('目標、使用中帳號或其他槽位毀損: 以固定訊息拒絕(不含內容、不是原始之TypeError), 使用中之兩份檔不變', async function() {
-            for (let n of ['b', 'a', 'c']) {
+        it('切換停在兩份檔之間而使用中之憑證已被清空: 列表不把全域設定所記之帳號標為登入已失效(所清空者可能是目標帳號之登入)', async function() {
+            await cutHalf()
+            fs.writeFileSync(credPath(), '{}')
+            assert.deepEqual((await listClaude(fx.opt)).map((x) => [x.email[0], x.active, x.signedOut]), [['a', false, undefined], ['b', false, undefined], ['c', false, undefined]])
+        })
+
+        it('目標或使用中帳號之槽位毀損: 以帶槽位名之固定訊息拒絕(不含內容、不是原始之TypeError), 處置皆為重新登入該帳號, 使用中之兩份檔不變', async function() {
+            let KEPT = 'a copy of its credentials was kept in the _backup folder of the slots root (credentials.json.<time>.bak); '
+            let wraps = {
+                b: (s) => `slot b@x.com: ${s}: sign in to b@x.com again with claudeLogin`,
+                a: (s) => `the slot of the account in use can not be read (slot a@x.com: ${s}): ${KEPT}sign in to a@x.com again with claudeLogin, then switch again`,
+            }
+            for (let n of ['b', 'a']) {
                 for (let file of FILES) {
                     for (let [text, msg] of BADS.slice(0, 2)) {
                         put()
                         fs.writeFileSync(slotFile(n, file), text)
                         let before = liveText()
-                        await assert.rejects(switchClaude('b@x.com', fx.opt), { name: 'Error', message: msg(file) }, `${n} ${file} ${text}`)
-                        assert.deepEqual(liveText(), before)
+                        await assert.rejects(switchClaude('b@x.com', fx.opt), { name: 'Error', message: wraps[n](msg(file)) }, `${n} ${file} ${text}`)
+                        assert.deepEqual([liveText(), backups('credentials.json')], [before, n === 'a' ? [before[0]] : []])
                     }
                 }
             }
         })
 
-        it('輪換與使用中帳號之查詢: 以同一固定訊息失敗, 不切換', async function() {
-            fs.writeFileSync(slotFile('c', '.claude.json'), 'null')
+        it('目標槽位之內容不完整: 有憑證而沒有可用之帳號資訊(含沒有email)者訊息帶槽位名與檔名(同使用中者), 有槽位夾而沒有憑證檔者須重新登入, 沒有該槽位夾或其內容全空者才為找不到; 皆不動使用中之兩份檔', async function() {
             let before = liveText()
-            await assert.rejects(rotateClaude({ ...fx.opt, funGetQuota: fx.quota({ a: [win(100)], b: [win(1)] }) }), { name: 'Error', message: 'invalid .claude.json: must be a JSON object' })
+            for (let [breakIt, message] of [
+                [() => fs.rmSync(slotFile('b', '.claude.json')), 'slot b@x.com: .claude.json has no account profile (oauthAccount): sign in to b@x.com again with claudeLogin'],
+                [() => fs.writeFileSync(slotFile('b', '.claude.json'), '{"oauthAccount":"x"}'), 'slot b@x.com: .claude.json has no account profile (oauthAccount): sign in to b@x.com again with claudeLogin'],
+                [() => fs.writeFileSync(slotFile('b', '.claude.json'), '{"oauthAccount":{}}'), 'slot b@x.com: .claude.json has no account profile (oauthAccount): sign in to b@x.com again with claudeLogin'],
+                [() => fs.writeFileSync(slotFile('b', '.claude.json'), '{"oauthAccount":{"emailAddress":" "}}'), 'slot b@x.com: .claude.json has no account profile (oauthAccount): sign in to b@x.com again with claudeLogin'],
+                [() => {
+                    fs.rmSync(slotFile('b', '.credentials.json'))
+                    fs.writeFileSync(slotFile('b', '.claude.json'), JSON.stringify({ oauthAccount: profile('b') }))
+                }, 'target slot has invalid credentials: run claudeLogin b@x.com to sign in to it again'],
+                [() => fs.rmSync(slotFile('b', '.claude.json')), 'target account not found in slots: run claudeLogin b@x.com to add it first'],
+                [() => fs.rmSync(path.dirname(slotFile('b', 'meta.json')), { recursive: true }), 'target account not found in slots: run claudeLogin b@x.com to add it first'],
+            ]) {
+                breakIt()
+                await assert.rejects(switchClaude('b@x.com', fx.opt), { message })
+                assert.deepEqual(liveText(), before, message)
+            }
+            fs.rmSync(slotFile('a', '.claude.json'))
+            await assert.rejects(switchClaude('c@x.com', fx.opt), { message: 'the slot of the account in use can not be read (slot a@x.com: .claude.json has no account profile (oauthAccount)): a copy of its credentials was kept in the _backup folder of the slots root (credentials.json.<time>.bak); sign in to a@x.com again with claudeLogin, then switch again' })
+            assert.deepEqual(liveText(), before)
+        })
+
+        it('目標與使用中帳號以外之槽位毀損: 照常切換並寫回使用中者之槽位, 警告帶該槽位名與檔名(不含內容), 毀損之槽位不動', async function() {
+            for (let file of FILES) {
+                for (let [text] of BADS.slice(0, 2)) {
+                    put()
+                    fs.writeFileSync(slotFile('c', file), text)
+                    let bad = slotText('c')
+                    let live = read(credPath())
+                    let r = await switchClaude('b@x.com', fx.opt)
+                    assert.deepEqual([r.from, r.to, r.warnings], ['a@x.com', 'b@x.com', [`slot c@x.com skipped: ${file} can not be read`]], `${file} ${text}`)
+                    assert.deepEqual([await getActiveClaude(fx.opt), read(slotFile('a', '.credentials.json')) === live, slotText('c')], ['b@x.com', true, bad])
+                }
+            }
+        })
+
+        it('外部切離之先前帳號其槽位毀損: 不中止切換, 仍標記該槽位可能過期(其後紀錄改為切換之目標, 不會再判)', async function() {
+            for (let file of ['meta.json', '.credentials.json']) {
+                put()
+                await listClaude(fx.opt) //記下使用中者為a
+                fx.putLive('c')
+                fs.writeFileSync(slotFile('a', file), '{SENTINEL')
+                let r = await switchClaude('b@x.com', fx.opt)
+                assert.deepEqual([r.from, r.to, r.changed], ['c@x.com', 'b@x.com', false], file)
+                assert.equal(r.warnings.join().includes('SENTINEL'), false)
+                assert.equal(JSON.parse(read(slotFile('a', 'meta.json'))).stale, true)
+                await assert.rejects(switchClaude('a@x.com', fx.opt), file === 'meta.json' ? { code: 'SLOT_STALE' } : { message: `slot a@x.com: can not parse ${file}: sign in to a@x.com again with claudeLogin` })
+            }
+        })
+
+        it('使用中之憑證不帶帳號識別: 毀損之槽位可能即其所屬者(憑證檔相同)則拒絕並指名, 認得出屬他槽位者照常切換', async function() {
+            put(false)
+            fs.copyFileSync(slotFile('c', '.credentials.json'), credPath())
+            fs.writeFileSync(slotFile('c', 'meta.json'), 'null')
+            let before = liveText()
+            await assert.rejects(switchClaude('b@x.com', fx.opt), { message: 'the slot of the account in use can not be read (slot c@x.com: invalid meta.json: must be a JSON object): a copy of its credentials was kept in the _backup folder of the slots root (credentials.json.<time>.bak); sign in to c@x.com again with claudeLogin, then switch again' })
+            assert.deepEqual(liveText(), before)
+            fs.copyFileSync(slotFile('a', '.credentials.json'), credPath())
+            assert.equal((await switchClaude('b@x.com', fx.opt)).from, 'a@x.com')
+            //無從認定所屬(全域設定沒有帳號, 內容亦不同於任何槽位): 所屬者可能即讀不到者, 拒絕並列出
+            put(false)
+            fs.writeFileSync(fx.opt.globalConfigPath, '{}')
+            fs.writeFileSync(slotFile('c', 'meta.json'), 'null')
+            let before2 = liveText()
+            await assert.rejects(switchClaude('b@x.com', fx.opt), { message: 'can not identify the live account while a slot can not be read (slot c@x.com: invalid meta.json: must be a JSON object); a copy of its credentials was kept in the _backup folder of the slots root (kept-live-credentials.json.<time>.bak). First sign in to that account with claudeLogin, so that its slot holds a login of its own, and only then sign in with Claude Code again' })
+            assert.deepEqual(liveText(), before2)
+        })
+
+        it('輪換: 讀不到之候選者略過, 結果標為unreadable, 不查其額度; 其餘候選者照常切換', async function() {
+            for (let emails of [undefined, ['c@x.com', 'a@x.com', 'b@x.com']]) { //兩者之a之後皆先輪到b
+                put()
+                fx.calls.length = 0
+                fs.writeFileSync(slotFile('b', '.claude.json'), 'null')
+                let r = await rotateClaude({ ...fx.opt, ...(emails ? { emails } : {}), funGetQuota: fx.quota({ a: [win(100)], c: [win(1)] }) })
+                assert.deepEqual([r.action, r.to, r.candidates], ['switched', 'c@x.com', [{ email: 'b@x.com', state: 'unreadable' }, { email: 'c@x.com', state: 'ok', usedPercent: 1 }]], String(emails))
+                assert.equal(fx.calls.includes('b@x.com'), false)
+                assert.equal(await getActiveClaude(fx.opt), 'c@x.com')
+            }
+        })
+
+        it('輪換: 使用中帳號之槽位讀不到者以固定訊息失敗(同切換), 不論是否達門檻; 不查任何額度、不進入切換(切換日誌不增), 使用中之檔不變', async function() {
+            fs.writeFileSync(slotFile('a', '.claude.json'), 'null')
+            let before = liveText()
+            for (let used of [1, 100]) {
+                await assert.rejects(rotateClaude({ ...fx.opt, funGetQuota: fx.quota({ a: [win(used)], b: [win(1)] }) }), { message: 'the slot of the account in use can not be read (slot a@x.com: invalid .claude.json: must be a JSON object): sign in to a@x.com again with claudeLogin, then switch again' })
+            }
+            assert.deepEqual([fx.calls, fs.existsSync(path.join(fx.opt.slotsRoot, '_switch.log'))], [[], false])
             assert.equal(await getActiveClaude(fx.opt), 'a@x.com')
             assert.deepEqual(liveText(), before)
         })

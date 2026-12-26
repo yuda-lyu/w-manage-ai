@@ -153,8 +153,8 @@ let kill = (at, to = 'b') => {
     let r = spawnSync(process.execPath, ['--input-type=module', '-e', code, JSON.stringify([fx.opt, at, to])], { encoding: 'utf8', windowsHide: true })
     assert.equal(r.status, 9, r.stderr)
     let p = getClaudePaths(fx.opt)
-    let locks = [...p.credLocks, p.configLock].map((l) => l.dir)
-    assert.deepEqual(locks.map((d) => fs.existsSync(d)), [true, true, true, true])
+    let locks = [path.join(p.slotsRoot, '_slots.lock'), ...[...p.credLocks, p.configLock].map((l) => l.dir)] //槽位鎖與Claude Code之四把
+    assert.deepEqual(locks.map((d) => fs.existsSync(d)), [true, true, true, true, true])
     let old = new Date(Date.now() - 61000)
     for (let d of locks) {
         fs.utimesSync(d, old, old)
@@ -506,7 +506,8 @@ describe('unit-claudeOwner', function() {
             let gc = { k: 1, oauthAccount: { emailAddress: 'a@x.com', accountUuid: 'uuid-new' } }
             fs.writeFileSync(fx.opt.globalConfigPath, JSON.stringify(gc))
             let r = await switchClaude('a@x.com', fx.opt)
-            assert.deepEqual([r.already, r.warnings, readJ(fx.opt.globalConfigPath), markers()], [true, [GUESSED_PROFILE], gc, []])
+            assert.deepEqual([r.already, r.warnings, readJ(fx.opt.globalConfigPath), markers()], [true, [GUESSED_PROFILE, 'live account was not in slots, saved it automatically'], gc, []])
+            assert.deepEqual([backups('credentials.json'), backups('slot-credentials.json')], [['a2'], ['a1']]) //夾內為另一帳號之憑證, 照警告所寫備份
             assert.deepEqual([Object.values(readJ(path.join(fx.opt.slotsRoot, '_active.json'))).map((x) => x.accountUuid), await rowsText()], [['uuid-new'], 'a*- b c'])
         })
 
@@ -665,12 +666,14 @@ describe('unit-claudeOwner', function() {
             assert.deepEqual([backups('credentials.json'), snap(), markers()], [[], 'c c | a1/a b/b c/c', []])
         })
 
-        it('accountUuid已知而不屬任何槽位, 亦與標記之目標帳號不同: 認不出, 拒絕切換與收錄, 不寫任何檔', async function() {
+        it('accountUuid已知而不屬任何槽位, 亦與標記之目標帳號不同: 認不出, 拒絕切換與收錄(兩者訊息相同), 使用中之檔與槽位不動; 拒絕之前已備份使用中之憑證, 重試不另增', async function() {
             await cut()
             putCred('z1', 'uuid-z')
-            await assert.rejects(switchClaude('c@x.com', fx.opt), { message: 'can not identify the live account, refuse to overwrite it; run capture or login first' })
-            await assert.rejects(captureClaude(fx.opt), { message: 'can not identify the live account, please sign in with Claude Code again' })
+            let message = 'can not identify the live account; a copy of its credentials was kept in the _backup folder of the slots root (kept-live-credentials.json.<time>.bak). First sign in to that account with claudeLogin, so that its slot holds a login of its own, and only then sign in with Claude Code again'
+            await assert.rejects(switchClaude('c@x.com', fx.opt), { message })
+            await assert.rejects(captureClaude(fx.opt), { message })
             assert.deepEqual([snap(), markers().length, await getActiveClaude(fx.opt), await rowsText()], ['z1 a | a1/a b/b c/c', 1, '', 'a b c'])
+            assert.deepEqual(backups('kept-live-credentials.json'), ['z1'])
         })
 
         it('全域設定已由他方補寫為目標帳號: 標記作廢並移除, 依email認定; 先前帳號之槽位不標記過期', async function() {
@@ -683,8 +686,8 @@ describe('unit-claudeOwner', function() {
             assert.equal(snap(), 'c c | a1/a b1/b c/c')
         })
 
-        it('全域設定已改為第三個帳號(他方重新登入): 標記作廢並移除, 依email認定, 不寫進標記之目標帳號; 被切離者為標記之目標帳號, 只標記其槽位過期, 切換時剛寫回之先前帳號不標記', async function() {
-            let left = 'account switched outside this package (was b@x.com); the slot of b@x.com may be stale: sign it in again (claudeLogin) or run claudeCapture while it is active'
+        it('全域設定已改為第三個帳號(他方重新登入): 標記作廢並移除, 依email認定, 不寫進標記之目標帳號; 被切離者為標記之目標帳號, 只標記其槽位過期, 切換時剛寫回之先前帳號不標記; 目標可能過期而拒絕者, 使用中之登入已先存回', async function() {
+            let left = 'account switched outside this package (was b@x.com); the slot of b@x.com may be stale: sign it in again (claudeLogin)'
             for (let uuid of [undefined, 'uuid-c']) {
                 let relogin = async () => {
                     reset()
@@ -694,7 +697,7 @@ describe('unit-claudeOwner', function() {
                 }
                 await relogin()
                 await assert.rejects(switchClaude('b@x.com', fx.opt), { code: 'SLOT_STALE' })
-                assert.deepEqual([snap(), markers(), logLines().filter((s) => s.startsWith('警告: '))], ['c1 c | a1/a b/b c/c', [], [`警告: ${left}`]], String(uuid))
+                assert.deepEqual([snap(), markers(), logLines().filter((s) => s.startsWith('警告: '))], ['c1 c | a1/a b/b c1/c', [], [`警告: ${left}`]], String(uuid))
                 assert.deepEqual([(await switchClaude('a@x.com', fx.opt)).warnings, snap()], [[], 'a1 a | a1/a b/b c1/c'], String(uuid))
 
                 await relogin()
@@ -842,7 +845,7 @@ describe('unit-claudeOwner', function() {
             assert.deepEqual([await getActiveClaude(fx.opt), markers().length], ['a@x.com', 1])
         })
 
-        it('動工前已有未完成之切換而再切換時紀錄存在卻讀不到: 於任何寫入之前拒絕, 訊息同沒有未完成之切換者; 使用中之檔、槽位、標記與備份皆未動, 紀錄讀得到後再切換即認得出並警告', async function() {
+        it('動工前已有未完成之切換而再切換時紀錄存在卻讀不到: 於寫入任何使用中之檔之前拒絕, 訊息同沒有未完成之切換者; 使用中之登入已先存回所屬之槽位(只憑標記認定者兩份皆先備份並警告), 使用中之檔與標記未動, 紀錄讀得到後再切換即認得出', async function() {
             blockRecord()
             let normal = await switchClaude('b@x.com', fx.opt).then(() => null, (err) => err) //沒有未完成之切換: 偵測外部切換時即因讀不到而拒絕
             restore()
@@ -850,20 +853,21 @@ describe('unit-claudeOwner', function() {
 
             await cut()
             putCred('b1')
-            let [marker, live, slots] = [read(markerPath()), snap(), await rowsText()]
+            let [marker, live, slots] = [read(markerPath()), read(credPath()), await rowsText()]
+            assert.equal(snap(), 'b1 a | a1/a b/b c/c')
             blockRecord()
-            await assert.rejects(switchClaude('c@x.com', fx.opt), (err) => err.message === normal.message && err.code === normal.code)
+            await assert.rejects(switchClaude('c@x.com', fx.opt), (err) => err.message === normal.message && err.code === normal.code && err.warnings.join() === GUESSED)
             restore()
-            assert.deepEqual([snap(), await rowsText(), markers().length, read(markerPath())], [live, slots, 1, marker])
-            assert.deepEqual([backups('credentials.json'), backups('slot-credentials.json')], [[], []])
+            assert.deepEqual([snap(), read(credPath()), await rowsText(), markers().length, read(markerPath())], ['b1 a | a1/a b1/b c/c', live, slots, 1, marker])
+            assert.deepEqual([backups('credentials.json'), backups('slot-credentials.json')], [['b1'], ['b']])
             assert.deepEqual(logLines().slice(-2), ['讀取使用中帳號之紀錄: 失敗 (Error)', '切換結束: 失敗'])
 
             //目標即使用中憑證所屬帳號者不留標記, 不因此拒絕(紀錄更新不了只警告)
             blockRecord()
             let r = await switchClaude('b@x.com', fx.opt)
             restore()
-            assert.deepEqual([r.already, r.warnings[0], r.warnings[1], snap(), markers()], [true, GUESSED, REWRITTEN, 'b1 b | a1/a b1/b c/c', []])
-            assert.match(r.warnings[2], /^active account record not written /)
+            assert.deepEqual([r.already, r.warnings[0], snap(), markers()], [true, REWRITTEN, 'b1 b | a1/a b1/b c/c', []]) //前次已存回, 槽位即佐證, 不再只憑標記
+            assert.match(r.warnings[1], /^active account record not written /)
         })
 
         it('紀錄讀不到而拒絕後, 再切換又停在兩檔之間, 目標帳號其後換發: 仍為未完成, 換發之權杖屬該次之目標帳號且有備份與警告', async function() {
@@ -990,7 +994,7 @@ describe('unit-claudeOwner', function() {
             }
         })
 
-        it('同一email而accountUuid不同之槽位(該email改屬另一帳號): 兩份使用中之檔本來一致, 切換至該email以SLOT_STALE拒絕而不動檔; 尚無紀錄者存為該帳號, 皆不把全域設定改回槽位之舊帳號', async function() {
+        it('同一email而accountUuid不同之槽位(該email改屬另一帳號): 兩份使用中之檔本來一致, 切換至該email即先存為該帳號(槽位原有之舊帳號之憑證先備份), 不論有無舊帳號之紀錄; 皆不把全域設定改回槽位之舊帳號', async function() {
             let gc = { k: 1, oauthAccount: { emailAddress: 'a@x.com', accountUuid: 'uuid-new' } }
             let put = () => {
                 putCred('a7', 'uuid-new')
@@ -1000,17 +1004,19 @@ describe('unit-claudeOwner', function() {
             putCred('a1', 'uuid-a')
             await listClaude(fx.opt)
             put()
-            await assert.rejects(switchClaude('a@x.com', fx.opt), { code: 'SLOT_STALE' })
-            assert.deepEqual([snap(), readJ(fx.opt.globalConfigPath)], ['a7 a | a/a b/b c/c', gc])
+            let r0 = await switchClaude('a@x.com', fx.opt)
+            assert.deepEqual([r0.already, r0.warnings.at(-1)], [true, 'live account was not in slots, saved it automatically'])
+            assert.deepEqual([snap(), readJ(fx.opt.globalConfigPath), backups('kept-credentials.json')], ['a7 a | a7/a b/b c/c', gc, ['a']])
 
-            //憑證不帶accountUuid者只能依全域設定之email認定, 兩份使用中之檔同樣視為一致
+            //憑證不帶accountUuid者依全域設定認定, 兩份使用中之檔同樣視為一致; 槽位之帳號資訊所記之accountUuid不同, 同樣不是該帳號之槽位
             for (let uuid of ['uuid-new', undefined]) {
                 fs.rmSync(path.join(fx.opt.slotsRoot, '_active.json'))
                 fx.putSlot('a', { accountUuid: uuid && 'uuid-a' })
                 fs.rmSync(slotFile('a', 'meta.json'), { force: true })
                 putCred('a7', uuid)
-                let r = await switchClaude('a@x.com', fx.opt)
-                assert.deepEqual([r.already, r.warnings], [true, uuid === undefined ? [] : ['live account was not in slots, saved it automatically']], String(uuid))
+                fs.rmSync(path.join(fx.opt.slotsRoot, '_backup'), { recursive: true, force: true })
+                let r = await switchClaude('a@x.com', { ...fx.opt, funGetQuota: fx.asker('a') })
+                assert.deepEqual([r.already, r.warnings, backups('kept-credentials.json')], [true, ['live account was not in slots, saved it automatically'], ['a']], String(uuid))
                 assert.deepEqual([snap(), readJ(fx.opt.globalConfigPath), readJ(slotFile('a', '.claude.json')).oauthAccount.accountUuid], ['a7 a | a7/a b/b c/c', gc, 'uuid-new'], String(uuid))
                 //紀錄亦為使用中之帳號識別, 其後不當成外部切換
                 assert.deepEqual([Object.values(readJ(path.join(fx.opt.slotsRoot, '_active.json'))).map((x) => x.accountUuid), await rowsText()], [['uuid-new'], 'a*- b c'], String(uuid))

@@ -105,7 +105,7 @@ describe('unit-loginClaude', function() {
             ['.credentials.json', 'login finished but no valid credentials found in staging folder'],
             ['.claude.json', 'login finished but account profile (oauthAccount) not found in staging folder'],
         ]) {
-            for (let text of ['null', '[]', '"SENTINEL"', '{}']) {
+            for (let text of ['null', '[]', '"SENTINEL"', '{}', ...(name === '.claude.json' ? ['{"oauthAccount":{}}', '{"oauthAccount":{"emailAddress":5}}', '{"oauthAccount":{"emailAddress":" "}}', '{"oauthAccount":{"emailAddress":"n"}}'] : [])]) {
                 files = { ...good, [name]: text }
                 await assert.rejects(login(), (err) => err.name === 'Error' && err.message === message && path.dirname(err.staging) === path.resolve(fx.opt.slotsRoot), `${name} ${text}`)
                 assert.strictEqual(fs.existsSync(slot), false)
@@ -118,6 +118,35 @@ describe('unit-loginClaude', function() {
         }
         await login()
         assert.deepStrictEqual((await accounts.listClaude(fx.opt)).map((r) => [r.email, r.switchable, r.unreadable, r.source]), [['n@x.com', true, undefined, 'login']])
+    })
+
+    it('loginClaude: email其後已改之帳號(accountUuid不變)重新登入者, 存回其原有之槽位, 不另建, 不寫入夾名恰為新email而屬另一帳號之槽位; 沒有槽位之帳號以其email新建', async function() {
+        let oauthAccount = null
+        stubs.stub(childProcess, 'spawn', (exe, args, opt) => {
+            fs.writeFileSync(path.join(opt.env.CLAUDE_CONFIG_DIR, '.credentials.json'), cred('n9', { accountUuid: undefined }))
+            fs.writeFileSync(path.join(opt.env.CLAUDE_CONFIG_DIR, '.claude.json'), JSON.stringify({ oauthAccount }))
+            let cp = new EventEmitter()
+            setImmediate(() => cp.emit('exit', 0))
+            return cp
+        })
+        syncBuiltinESMExports()
+        let fp = (n, name) => path.join(fx.opt.slotsRoot, `${n}@x.com`, name)
+        for (let n of ['a', 'b']) {
+            fs.mkdirSync(path.dirname(fp(n, 'x')), { recursive: true })
+            fs.writeFileSync(fp(n, '.credentials.json'), cred(n, { accountUuid: undefined }))
+            fs.writeFileSync(fp(n, '.claude.json'), JSON.stringify({ oauthAccount: profile(n) }))
+        }
+        let before = fs.readFileSync(fp('b', '.credentials.json'), 'utf8')
+        for (let [oauth, n, slots] of [
+            [{ emailAddress: 'b@x.com', accountUuid: 'uuid-a' }, 'a', ['a@x.com', 'b@x.com']],
+            [{ emailAddress: 'd@x.com', accountUuid: 'uuid-d' }, 'd', ['a@x.com', 'b@x.com', 'd@x.com']],
+        ]) {
+            oauthAccount = oauth
+            let r = await accounts.loginClaude({ slotsRoot: fx.opt.slotsRoot, claudeExe: 'fake-claude-not-existing' })
+            assert.deepStrictEqual([r.email, r.slotDir, r.warnings], [`${n}@x.com`, path.dirname(fp(n, 'x')), []])
+            assert.deepStrictEqual([JSON.parse(fs.readFileSync(fp(n, '.credentials.json'), 'utf8')).claudeAiOauth.refreshToken, JSON.parse(fs.readFileSync(fp(n, '.claude.json'), 'utf8')).oauthAccount], ['fake-rt-n9', oauth])
+            assert.deepStrictEqual([fs.readdirSync(fx.opt.slotsRoot).sort(), fs.readFileSync(fp('b', '.credentials.json'), 'utf8')], [slots, before])
+        }
     })
 
     it('loginClaude: 使用中之全域設定不是一般物件者, 於建立暫存資料夾與起登入行程之前即以固定訊息拒絕', async function() {

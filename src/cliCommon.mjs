@@ -5,7 +5,7 @@ import { MIN_ACCOUNTS } from './claudeMulti.mjs'
 
 
 //命令列共用: 離開碼、時間格式(UTC+8)、log檔(逾1MB輪替)、參數解析、帳號不足之說明
-let EXIT = { ok: 0, fail: 1, usage: 2, exhausted: 3, single: 4 }
+let EXIT = { ok: 0, fail: 1, usage: 2, exhausted: 3, single: 4, relogin: 5 }
 let LOG_MAX_BYTES = 1048576
 
 
@@ -101,15 +101,90 @@ function maskCtl(v) {
 }
 
 
-//toNum, 十進位非負數字串(整數或小數)轉數字, 其餘(十六進位、科學記號、空白、正負號)回傳NaN, 避免Number()對怪異字串靜默得出值
+//toNum, 十進位非負數字串(整數或小數)轉數字, 其餘(十六進位、科學記號、空白、正負號, 位數多到成為Infinity者)回傳NaN, 避免Number()對怪異字串靜默得出值
 function toNum(s) {
-    return typeof s === 'string' && /^\d+(?:\.\d+)?$/.test(s) ? Number(s) : NaN
+    let n = typeof s === 'string' && /^\d+(?:\.\d+)?$/.test(s) ? Number(s) : NaN
+    return Number.isFinite(n) ? n : NaN
 }
 
 
 //toInt, 十進位非負整數字串轉數字, 其餘回傳NaN
 function toInt(s) {
     return typeof s === 'string' && /^\d+$/.test(s) ? Number(s) : NaN
+}
+
+
+//watcherLines, 監看者登錄(見claudeWatch)之顯示(逐行); 維持登入之監看者沒有門檻, 不列
+function watcherLines(w) {
+    return [
+        `pid: ${w.pid}`,
+        `模式: ${w.mode}`,
+        `起始: ${fmtTime(w.startedAt)}`,
+        `心跳: ${fmtTime(w.heartbeatAt)}`,
+        `間隔: ${w.intervalMs / 60000}分鐘${w.threshold === null ? '' : `, 門檻: ${w.threshold}%`}`,
+        `log: ${w.log === '' ? '(無)' : w.log}`,
+    ]
+}
+
+
+//stopWaitText, 已請監看者停止而開始等候時之說明
+let stopWaitText = (timeoutMs) => `監看者若正在換新, 處理完才停止, 最多約 ${Math.ceil(timeoutMs / 1000)} 秒`
+
+
+//signedOutText, 使用中之登入已被清空之帳號之處置(claudeList與claudeKeep共用); 其槽位之現況: state同keepClaude之slot.state, switchable為可切換過去, reason為讀不到之檔名或本次換新未成之原因, stale為標記可能過期(換新未成者與之並列)
+function signedOutText(email, { state, switchable, reason = '', stale = false }) {
+    let slot = {
+        'usable': [],
+        'stale': ['其槽位可能過期, 到期後自動試換'],
+        'unreadable': [`其槽位讀不到 ${reason}`],
+        'relogin': ['其槽位亦須重新登入'],
+        'failed': [...(stale ? ['其槽位可能過期, 到期後自動試換'] : []), `其槽位換新未成(${reason}), 下次再試`],
+    }[state]
+    return [`使用中之登入已失效: 請使用者於 Claude Code 執行 /login${switchable ? `, 或執行 node claudeSwitch.mjs ${email} 切換過去(槽位之登入仍可用)` : ''}`, ...slot].join('; ')
+}
+
+
+//fmtMinute, 時刻轉'YYYY-MM-DD HH:mm(UTC+8)'
+let fmtMinute = (v) => `${fmtTime(v).slice(0, 16)}(UTC+8)`
+
+
+//creditText, 一個帳號每月贈送之API額度(listClaudeCredits之元素)之顯示(claudeList與claudeCredit共用)
+function creditText(c) {
+    let notes = ['推算', ...(c.empty ? ['官方已回餘額不足'] : []), ...(c.unknown > 0 ? [`另有${c.unknown}筆花費查不到金額`] : [])]
+    return `剩 ${c.remaining.toFixed(2)} / ${c.amount} 美元(${notes.join(', ')})  重置: ${fmtMinute(c.resetAt)}`
+}
+
+
+//onStopSignals, 接收停止訊號(SIGINT、SIGTERM): 第一次執行first(印說明並要求停止), 其後重複者只接住, 不結束行程(進行中之換新被中斷, 可能遺失剛核發之權杖); 回傳移除監聽之函數, 於工作結束後呼叫
+function onStopSignals(first) {
+    let sigs = ['SIGINT', 'SIGTERM']
+    let got = false
+    let onSignal = () => {
+        if (!got) {
+            got = true
+            first()
+        }
+    }
+    for (let sig of sigs) {
+        process.on(sig, onSignal)
+    }
+    return () => {
+        for (let sig of sigs) {
+            process.off(sig, onSignal)
+        }
+    }
+}
+
+
+//stopWatchText, 停止監看者之結果(stopWatchClaude之回傳)之顯示
+function stopWatchText(r) {
+    let pid = r.watcher === null ? '' : r.watcher.pid
+    return {
+        'none': '無存活之監看者, 不需停止',
+        'stopped': `監看者(pid ${pid})已停止並移除登錄`,
+        'gone': `監看者(pid ${pid})之行程已不存在`,
+        'timeout': `停止請求逾時, 監看者(pid ${pid})尚未結束(請求已撤回)`,
+    }[r.state]
 }
 
 
@@ -131,4 +206,4 @@ function singleHelp(n, slots = n) {
 }
 
 
-export { EXIT, LOG_MAX_BYTES, fmtTime, appendLog, makeEmit, parseFlags, maskCtl, toNum, toInt, singleHelp }
+export { EXIT, LOG_MAX_BYTES, fmtTime, appendLog, makeEmit, parseFlags, maskCtl, toNum, toInt, watcherLines, stopWaitText, stopWatchText, signedOutText, fmtMinute, creditText, onStopSignals, singleHelp }

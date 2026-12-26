@@ -13,19 +13,26 @@ import { isLockBusyCode, RELEASE_RETRIES, RELEASE_WAIT_MS } from './dirLock.mjs'
 
 
 //一台一個監看者之登錄(R9): <slotsRoot>/_watch.json為登錄, _watch.stop為停止請求, _watch.lock為保護登錄「讀-判斷-寫」之短暫互斥(資料夾鎖, 同步取得, 臨界區內無await)
+//維持登入之監看者(claudeKeep.mjs --interval, R18)另用一組檔名(KEEP_WATCH_NAME: _keep.json、_keep.stop、_keep.lock): 以p.watchName指定, 未給者為自動輪換者之_watch
 //臨界區為同步之毫秒級讀寫, 殘留判定10秒已寬; 等候上限須大於殘留判定(標記與鎖(d)): 持有者被強制結束而留下鎖時, 殘留判定期間內起跑或心跳者等到它被判殘留並接手, 不先等候逾時
 let GUARD_STALE_MS = 10000
 let GUARD_WAIT_MS = 15000
-let MODES = ['until-switched', 'forever']
+let MODES = ['until-switched', 'forever', 'keep']
+let KEEP_WATCH_NAME = '_keep'
+
+
+//STOP_WAIT_MS, 停止監看者時等候之上限: 監看者若正在換新, 處理完該帳號才停止, 故須大於其最長處理時間(claudeKeep之ACCOUNT_MAX_MS)並留餘裕(監看者隔stopPollMs才查一次停止請求)
+let STOP_WAIT_MS = 120000
 
 
 //GUARD_QUICK, 互斥剛被釋放或殘留已搬走時, 不等候即重試之次數上限(整次取得合計); 用完者照被占用等候, 並受等候上限約束
 let GUARD_QUICK = 3
 
 
-let fpWatch = (p) => path.join(p.slotsRoot, '_watch.json')
-let fpStop = (p) => path.join(p.slotsRoot, '_watch.stop')
-let dirGuard = (p) => path.join(p.slotsRoot, '_watch.lock')
+let watchFile = (p, ext) => path.join(p.slotsRoot, `${p.watchName ?? '_watch'}.${ext}`)
+let fpWatch = (p) => watchFile(p, 'json')
+let fpStop = (p) => watchFile(p, 'stop')
+let dirGuard = (p) => watchFile(p, 'lock')
 
 
 //sleepSync, 同步等待毫秒(wsemi delay之同步模式; 只用於毫秒級之互斥重試, 期間阻塞事件迴圈)
@@ -146,10 +153,10 @@ function withGuard(p, fn, o = {}) {
 }
 
 
-//parseRecord, 登錄須為完整之物件, 否則視為無法解析
+//parseRecord, 登錄須為完整之物件, 否則視為無法解析; 維持登入之監看者(mode為'keep')沒有門檻, threshold須為null
 function parseRecord(text) {
     let o = JSON.parse(text.replace(/^\u{FEFF}/u, ''))
-    let ok = isobj(o) && Number.isInteger(o.pid) && o.pid > 0 && MODES.includes(o.mode) && Number.isFinite(o.threshold) &&
+    let ok = isobj(o) && Number.isInteger(o.pid) && o.pid > 0 && MODES.includes(o.mode) && (o.mode === 'keep' ? o.threshold === null : Number.isFinite(o.threshold)) &&
         Number.isFinite(o.intervalMs) && o.intervalMs > 0 && Number.isFinite(Date.parse(o.startedAt)) && Number.isFinite(Date.parse(o.heartbeatAt)) && typeof o.log === 'string'
     if (!ok) {
         throw new Error('invalid record')
@@ -170,7 +177,7 @@ function readWatchFile(p) {
                 return null
             }
             if (i >= 3) {
-                throw new Error(`can not read _watch.json (code ${err.code})`)
+                throw new Error(`can not read ${path.basename(fpWatch(p))} (code ${err.code})`)
             }
             sleepSync(50)
             continue
@@ -180,7 +187,7 @@ function readWatchFile(p) {
         }
         catch (err) {
             if (i >= 3) {
-                throw new Error('can not parse _watch.json, delete it if no watcher is running')
+                throw new Error(`can not parse ${path.basename(fpWatch(p))}, delete it if no watcher is running`)
             }
             sleepSync(50)
         }
@@ -259,7 +266,7 @@ function unregisterWatch(p, id, o = {}) {
                     return true
                 }
                 if (i >= 10 || !isLockBusyCode(err.code)) {
-                    throw new Error(`can not remove _watch.json (code ${err.code})`)
+                    throw new Error(`can not remove ${path.basename(fpWatch(p))} (code ${err.code})`)
                 }
                 sleepSync(20)
             }
@@ -299,6 +306,13 @@ function removeStopRequest(p, id) {
 }
 
 
+//getWatch, 取得存活之監看者登錄, 無則為null
+function getWatch(p) {
+    let cur = readWatchFile(p)
+    return cur && isLive(cur) ? { ...cur } : null
+}
+
+
 /**
  * 取得本機現存且存活之監看者登錄(即以singleton啟動之startRotateClaude, 如claudeRotate.mjs --interval)
  *
@@ -308,30 +322,32 @@ function removeStopRequest(p, id) {
  * @returns {Promise} 回傳Promise, resolve為{ pid, mode, threshold, intervalMs, startedAt, heartbeatAt, log }(mode為'until-switched'或'forever', 時刻為ISO字串, 不含任何權杖), 無存活之監看者時為null
  */
 async function getWatchClaude(opt) {
-    let p = getClaudePaths(opt)
-    let cur = readWatchFile(p)
-    return cur && isLive(cur) ? { ...cur } : null
+    return getWatch(getClaudePaths(opt))
 }
 
 
 /**
  * 請現存之監看者自行停止, 並等它結束(不以殺行程停止: 殺在切換中途會使憑證與oauthAccount不一致)
  *
- * 作法: 寫入<slotsRoot>/_watch.stop(內含目標之pid與startedAt), 監看者於等待期間每stopPollMs毫秒檢查一次, 只回應指名自己者, 結束前刪除請求檔並移除登錄; 逾時即撤回請求並回傳失敗
+ * 作法: 寫入<slotsRoot>/_watch.stop(內含目標之pid與startedAt), 監看者於等待期間每stopPollMs毫秒檢查一次, 只回應指名自己者, 結束前刪除請求檔並移除登錄; 逾時即撤回請求並回傳失敗. 監看者正在切換或換新者處理完才停止, 不中斷進行中之子行程
  *
  * @param {Object} [opt={}] 輸入設定物件, 另收getClaudePaths之slotsRoot
- * @param {Number} [opt.timeoutMs=30000] 輸入等待毫秒數, 須為正整數且不超過2147483647, 非預期之輸入視為未給, 預設30000
+ * @param {Number} [opt.timeoutMs=120000] 輸入等待毫秒數, 須為正整數且不超過2147483647, 非預期之輸入視為未給, 預設120000(大於換新一個帳號之最長處理時間)
  * @param {Number} [opt.pollMs=200] 輸入檢查登錄是否已移除之間隔毫秒數, 非預期之輸入視為未給, 預設200
- * @param {Function} [opt.onTrace=null] 輸入觀察回調函數, 格式為(e)=>{}, 事件'request' { pid }(已寫入請求)、'poll' { n }(第n次檢查)、'settle' { state }(結束, state同回傳), 預設null
+ * @param {Function} [opt.onTrace=null] 輸入觀察回調函數, 格式為(e)=>{}, 事件'request' { pid, timeoutMs }(已寫入請求, 開始等候)、'poll' { n }(第n次檢查)、'settle' { state }(結束, state同回傳), 預設null
  * @returns {Promise} 回傳Promise, resolve為{ ok, state, watcher }: state為'none'(無存活之監看者, ok為true)、'stopped'(目標已結束並移除登錄, ok為true)、'gone'(目標行程已不存在, ok為true)、'timeout'(逾時, ok為false); watcher為目標之登錄(同getWatchClaude)或null
  */
 async function stopWatchClaude(opt) {
     let rd = getOptReader('w-manage-ai stopWatchClaude', opt)
-    let timeoutMs = rd.int('timeoutMs', 30000, { use: 'timer', min: 1 }, 'a positive integer of milliseconds')
+    let timeoutMs = rd.int('timeoutMs', STOP_WAIT_MS, { use: 'timer', min: 1 }, 'a positive integer of milliseconds')
     let pollMs = rd.int('pollMs', 200, { use: 'timer', min: 1 }, 'a positive integer of milliseconds')
     let trace = getTrace({ onTrace: rd('onTrace', null, isfun, 'a function', 'null') })
-    let p = getClaudePaths(opt)
+    return stopWatch(getClaudePaths(opt), { timeoutMs, pollMs, trace })
+}
 
+
+//stopWatch, stopWatchClaude之本體, 參數已解析(trace可為null)
+async function stopWatch(p, { timeoutMs = STOP_WAIT_MS, pollMs = 200, trace = null } = {}) {
     let settle = (state, ok, watcher) => {
         if (trace) {
             trace('settle', { state })
@@ -348,7 +364,7 @@ async function stopWatchClaude(opt) {
     fs.mkdirSync(p.slotsRoot, { recursive: true })
     writeTextAtomic(fpStop(p), JSON.stringify({ ...id, requestedAt: new Date().toISOString() }))
     if (trace) {
-        trace('request', { pid: target.pid })
+        trace('request', { pid: target.pid, timeoutMs })
     }
 
     let t0 = Date.now()
@@ -374,4 +390,4 @@ async function stopWatchClaude(opt) {
 }
 
 
-export { getWatchClaude, stopWatchClaude, registerWatch, heartbeatWatch, unregisterWatch, readStopRequest, removeStopRequest, readWatchFile, isLive, MODES, GUARD_STALE_MS, GUARD_WAIT_MS }
+export { getWatchClaude, stopWatchClaude, getWatch, stopWatch, registerWatch, heartbeatWatch, unregisterWatch, readStopRequest, removeStopRequest, readWatchFile, isLive, MODES, KEEP_WATCH_NAME, STOP_WAIT_MS, GUARD_STALE_MS, GUARD_WAIT_MS }

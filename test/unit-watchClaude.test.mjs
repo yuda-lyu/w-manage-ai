@@ -593,7 +593,7 @@ describe('unit-watchClaude', function() {
             assert.strict.equal((await h.done).reason, 'requested')
             assert.ok(!fs.existsSync(fpWatch()))
             assert.ok(!fs.existsSync(fpStop()))
-            assert.strict.equal(tr.events[0].type, 'request')
+            assert.strict.deepEqual([tr.events[0].type, tr.events[0].pid, tr.events[0].timeoutMs], ['request', process.pid, watchMod.STOP_WAIT_MS]) //未給timeoutMs者
             assert.strict.equal(tr.events.at(-1).type, 'settle')
             assert.strict.equal(tr.events.at(-1).state, 'stopped')
         })
@@ -666,13 +666,29 @@ describe('unit-watchClaude', function() {
 
         it('polls every 200 ms by default (not in a tight loop) and numbers the polls from 1', async function() {
             writeRec()
+            //等待由本案推進時鐘並記下所求之毫秒數: 真實時間下機器忙時計時器晚到, 500毫秒內可能只輪詢1次
+            let realNow = Date.now
+            let realSet = globalThis.setTimeout
+            let base = realNow()
+            let off = 0
+            let waits = []
             let tr = recorder()
-            let s = await stopWatchClaude({ ...fx.opt, timeoutMs: 500, onTrace: tr.onTrace })
-            assert.strict.equal(s.state, 'timeout')
-            let ns = tr.events.filter((x) => x.type === 'poll').map((x) => x.n)
-            assert.strict.equal(ns[0], 1)
-            assert.ok(ns.length >= 2 && ns.length <= 4, `${ns.length} polls in 500 ms: ${JSON.stringify(ns.slice(0, 8))}`)
-            assert.strict.deepEqual(ns, ns.map((v, i) => i + 1), 'consecutive numbers')
+            Date.now = () => base + off
+            globalThis.setTimeout = (fn, ms, ...args) => {
+                waits.push(ms)
+                off += ms
+                return realSet(fn, 0, ...args)
+            }
+            try {
+                let s = await stopWatchClaude({ ...fx.opt, timeoutMs: 500, onTrace: tr.onTrace })
+                assert.strict.equal(s.state, 'timeout')
+            }
+            finally {
+                Date.now = realNow
+                globalThis.setTimeout = realSet
+            }
+            assert.strict.deepEqual(waits, [200, 200, 200])
+            assert.strict.deepEqual(tr.events.filter((x) => x.type === 'poll').map((x) => x.n), [1, 2, 3])
         })
 
         it('a wait of exactly timeoutMs ends in timeout at once (the boundary is inclusive)', async function() {

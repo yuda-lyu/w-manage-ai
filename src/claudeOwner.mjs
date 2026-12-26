@@ -4,7 +4,8 @@ import isobj from 'wsemi/src/isobj.mjs'
 import genErr from 'wsemi/src/genErr.mjs'
 import str2sha from 'wsemi/src/str2sha.mjs'
 import fsDeleteFileSafe from 'wsemi/src/fsDeleteFileSafe.mjs'
-import { readJsonFile, writeTextAtomic, getCredInfo, isEmail, normEmail } from './claudeStore.mjs'
+import { readJsonFile, writeTextAtomic, getCredInfo, tokenOf, isEmail, hasProfile, normEmail } from './claudeStore.mjs'
+import { nameOf, profileEmail, credOf, slotUuid, accountOf } from './claudeSlots.mjs'
 import { recordKey, readRecord, stampOf, isRenewed } from './claudeActive.mjs'
 
 
@@ -14,7 +15,7 @@ import { recordKey, readRecord, stampOf, isRenewed } from './claudeActive.mjs'
 //分兩階段之理由: 停在寫入憑證之前者兩份檔未動, 使用中者仍為先前帳號; 不分階段則其後換發之權杖會被認成目標帳號
 
 
-//readLive, 讀取使用中之憑證與帳號資訊; credText為憑證檔原文(檔案不存在為null; 檔案存在而無有效登入時cred為null, credText仍為其原文); 全域設定存在而根不是一般物件者以固定訊息拋錯
+//readLive, 讀取使用中之憑證與帳號資訊; credText為憑證檔原文(檔案不存在為null; 檔案存在而無有效登入時cred為null, credText仍為其原文); 全域設定之帳號資訊沒有emailAddress(非空字串)者oauthAccount為null, 有而不是email者照樣帶出(不可存入槽位, 見claudeSlots之isProfileOf); 全域設定存在而根不是一般物件者以固定訊息拋錯
 async function readLive(p) {
     let cred = await readJsonFile(p.credPath)
     let credText = cred ? cred.text : null
@@ -27,36 +28,6 @@ async function readLive(p) {
     }
     let oauthAccount = gc && isobj(gc.json.oauthAccount) && isestr(gc.json.oauthAccount.emailAddress) ? gc.json.oauthAccount : null
     return { cred, credText, gc, oauthAccount }
-}
-
-
-//profileEmail, 帳號資訊(oauthAccount)之email(去頭尾空白、小寫), 無帳號資訊為''
-let profileEmail = (oauthAccount) => (oauthAccount ? oauthAccount.emailAddress.trim().toLowerCase() : '')
-
-
-function sameAccount(info, oauthAccount, slot) {
-    if (info.accountUuid && slot.info.accountUuid) {
-        return info.accountUuid === slot.info.accountUuid
-    }
-    let e = profileEmail(oauthAccount)
-    return e !== '' && e === slot.email
-}
-
-
-//slotUuid, 槽位帳號之accountUuid: 以憑證所記者優先, 其次帳號資訊, 皆無為''
-let slotUuid = (slot) => getCredInfo(slot.cred).accountUuid || (isestr(slot.oauthAccount.accountUuid) ? slot.oauthAccount.accountUuid : '')
-
-
-//isProfileOf, 帳號資訊(oauthAccount)是否屬該槽位之帳號: 兩者皆有accountUuid時比對之, 否則比對email
-function isProfileOf(oauthAccount, slot) {
-    if (!oauthAccount) {
-        return false
-    }
-    let uuid = slotUuid(slot)
-    if (isestr(oauthAccount.accountUuid) && uuid !== '') {
-        return oauthAccount.accountUuid === uuid
-    }
-    return profileEmail(oauthAccount) === slot.email
 }
 
 
@@ -110,13 +81,17 @@ async function readMarker(p, live) {
 let isUnfinished = (marker) => marker.state === 'pending' || marker.state === 'bad'
 
 
+//incompleteReason, 有未完成之切換而不動作時之原因(輪換與維持登入共用); name為標記檔名, 只在其讀不到時帶入
+let incompleteReason = (name = '') => (name === '' ? 'the last switch did not finish, switch to an account by hand to finish it' : `the record of an unfinished switch (${name}) can not be read, switch to an account by hand to see how to proceed`)
+
+
 //markerBadErr, 標記毀損或讀不到時之錯誤; 只帶檔名(另見其marker鍵)與備份之說明, 不帶路徑; kept為拒絕之前之備份結果(見claudeAccounts之keepBeforeRefuse)
 //前次切換之目標帳號不是重新登入者時, 其最新權杖可能只在使用中憑證(重新登入即被蓋掉)與其備份內, 槽位內者為舊, 故另述其處置
 //次序不可調換: 處置其槽位須先於刪除標記並切換, 否則重試之切換若正是切往該帳號, 裝入使用中者即為舊權杖, 其後切離時又蓋回剛處置好之槽位
 let markerBadErr = (marker, kept) => genErr('SWITCH_MARKER_UNREADABLE', `the record of an unfinished switch (${marker.name}) can not be read: ${kept}sign in to Claude Code again with the account you want to use. Next, if the account that switch was going to is another one, its slot may hold an old token: sign in to it again with claudeLogin, or, once you are sure that a credentials.json.<time>.bak in the _backup folder belongs to it, copy that file over .credentials.json in its slot. Only after that, delete the file that can not be read from the slots root and try again`, { marker: marker.name })
 
 
-//markerTexts, 標記兩階段之原文: before於寫入目標憑證之前留下, after於憑證寫妥後取代之; from為當下全域設定之帳號, 無者為''; record為當下使用中帳號紀錄之識別, 沒有紀錄或內容毀損者為''; 紀錄存在而讀不到者拋錯(記為''者, 其後讀得到即被判為已了結), 呼叫端須於任何寫入之前呼叫
+//markerTexts, 標記兩階段之原文: before於寫入目標憑證之前留下, after於憑證寫妥後取代之; from為當下全域設定所記之email(原樣, 只供比對全域設定其後是否改過), 無者為''; to為目標帳號之名稱(槽位夾名); record為當下使用中帳號紀錄之識別, 沒有紀錄或內容毀損者為''; 紀錄存在而讀不到者拋錯(記為''者, 其後讀得到即被判為已了結), 呼叫端須於任何寫入之前呼叫
 async function markerTexts(p, live, to) {
     let m = { from: profileEmail(live.oauthAccount), to, at: new Date().toISOString(), record: stampOf(await readRecord(p)) }
     return { before: JSON.stringify({ ...m, wrote: false }), after: JSON.stringify({ ...m, wrote: true }) }
@@ -157,33 +132,30 @@ async function removeMarker(p, text, back = '') {
 
 
 /**
- * 認定使用中憑證屬於哪個帳號, 依序: 1.憑證之accountUuid 2.原文與某槽位逐字相同 3.有未完成之切換而目標憑證確已寫入者為其目標帳號 4.全域設定之email
+ * 認定使用中憑證屬於哪個帳號, 依序: 1.憑證之accountUuid 2.權杖與某槽位所存者相同(不看檔內其他內容; 數個槽位相同者, 依序取未完成切換之目標、全域設定所記者、第一個) 3.有未完成之切換而目標憑證確已寫入者為其目標帳號 4.全域設定所記之帳號(見claudeSlots之accountOf)
  *
  * 標記讀不到者(不明)只採1與2; 憑證與所認定帳號之accountUuid皆已知而不同者不採.
  *
- * @param {Object} o 輸入{ live, slots, marker }, live為readLive之結果(cred不可為null), slots為readAllSlots之結果, marker為readMarker之結果
- * @returns {Object} 回傳{ by, email, slot }, by為'uuid'、'text'、'marker'或'email', slot為所屬槽位(尚無槽位, 或該email之槽位屬accountUuid不同之帳號者為null); 認不出者回傳null
+ * @param {Object} o 輸入{ live, slots, marker }, live為readLive之結果(cred不可為null), slots為scanSlots之結果(讀不到者一併給予時, 其憑證檔可讀者照比, 所得之slot可能帶err), marker為readMarker之結果
+ * @returns {Object} 回傳{ by, email, slot }, by為'uuid'、'text'、'marker'或'email', email為帳號之名稱(有槽位者為槽位夾名), slot為所屬槽位(尚無槽位, 或該email之槽位屬accountUuid不同之帳號者為null); 認不出者回傳null
  */
 function findOwner({ live, slots, marker }) {
     let uuid = getCredInfo(live.cred.json).accountUuid
     let fits = (v) => uuid === '' || !isestr(v) || v === uuid
     let ofSlot = (by, slot) => (slot ? { by, email: slot.email, slot } : null)
 
-    //ofProfile, 全域設定之帳號, 該帳號尚無槽位者slot為null
-    let ofProfile = (by) => {
-        let oa = live.oauthAccount
-        if (!oa || !isEmail(oa.emailAddress) || !fits(oa.accountUuid)) {
-            return null
-        }
-        let email = profileEmail(oa)
-        return { by, email, slot: slots.find((s) => s.email === email && fits(s.info.accountUuid)) ?? null }
-    }
+    //named, 全域設定所記之帳號, 尚無槽位者slot為null; ofProfile, 以它認定者
+    let named = accountOf(live, slots)
+    let ofProfile = (by) => (hasProfile(live.oauthAccount) && fits(live.oauthAccount.accountUuid) ? { by, ...named } : null)
 
-    let same = slots.find((s) => s.credText === live.cred.text)
+    let cut = marker.state === 'pending' && marker.wrote //目標憑證確已寫入
+    let token = tokenOf(live.cred.json)
+    let twins = slots.filter((s) => tokenOf(credOf(s)) === token)
+    let same = twins.find((s) => cut && nameOf(s) === marker.to) ?? twins.find((s) => s === named.slot) ?? twins[0]
     if (uuid !== '') {
         let own = slots.filter((s) => slotUuid(s) === uuid)
         if (own.length > 0) {
-            return ofSlot('uuid', own.includes(same) ? same : own[0])
+            return ofSlot('uuid', [named.slot, same].find((s) => own.includes(s)) ?? own[0])
         }
         if (live.oauthAccount && live.oauthAccount.accountUuid === uuid) {
             return ofProfile('uuid')
@@ -195,8 +167,8 @@ function findOwner({ live, slots, marker }) {
     if (marker.state === 'bad') {
         return null
     }
-    if (marker.state === 'pending' && marker.wrote) {
-        return ofSlot('marker', slots.find((s) => path.basename(s.slotDir).toLowerCase() === marker.to && fits(slotUuid(s))))
+    if (cut) {
+        return ofSlot('marker', slots.find((s) => nameOf(s) === marker.to && fits(slotUuid(s))))
     }
     return ofProfile('email')
 }
@@ -206,4 +178,4 @@ function findOwner({ live, slots, marker }) {
 let isGuess = (owner, marker) => marker.state === 'pending' && (owner.by === 'marker' || owner.by === 'email')
 
 
-export { readLive, profileEmail, sameAccount, isProfileOf, readMarker, isUnfinished, markerBadErr, markerTexts, writeMarker, removeMarker, findOwner, isGuess }
+export { readLive, readMarker, isUnfinished, incompleteReason, markerBadErr, markerTexts, writeMarker, removeMarker, findOwner, isGuess }

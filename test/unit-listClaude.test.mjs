@@ -329,6 +329,23 @@ describe('unit-listClaude', function() {
 
     })
 
+    it('slotState tells what the slot of an account holds, and only for the account whose live login was cleared', async function() {
+        let fp = (n) => path.join(fx.opt.slotsRoot, 'a@x.com', n)
+        let meta = (o) => fs.writeFileSync(fp('meta.json'), JSON.stringify({ email: 'a@x.com', source: 'login', savedAt: '2026-12-01T00:00:00.000Z', ...o }))
+        assert.strict.deepEqual((await listClaude(fx.opt)).map((r) => ['slotState' in r, 'signedOut' in r]), [[false, false], [false, false], [false, false]])
+        fs.writeFileSync(path.join(fx.opt.configDir, '.credentials.json'), '{}')
+        for (let [prep, state, switchable] of [
+            [() => meta({}), 'usable', true],
+            [() => meta({ stale: true }), 'stale', false],
+            [() => fx.putSlot('a', { refreshTokenExpiresAt: Date.now() - 1000 }), 'relogin', false],
+            [() => fs.writeFileSync(fp('meta.json'), 'x'), 'unreadable', false],
+        ]) {
+            prep()
+            let rows = await listClaude(fx.opt)
+            assert.strict.deepEqual([row(rows, 'a').signedOut, row(rows, 'a').slotState, row(rows, 'a').switchable, 'slotState' in row(rows, 'b')], [true, state, switchable, false], state)
+        }
+    })
+
     it('rejects an opt that is not an object', async function() {
         await assert.rejects(listClaude([]), /invalid opt/)
         await assert.rejects(listClaude('x'), /invalid opt/)

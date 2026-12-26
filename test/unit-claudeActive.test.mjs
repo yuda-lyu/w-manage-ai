@@ -3,19 +3,44 @@ import fs from 'fs'
 import path from 'path'
 import assert from 'assert'
 import { listClaude, switchClaude, captureClaude } from '../src/claudeAccounts.mjs'
+import { scanSlot } from '../src/claudeSlots.mjs'
 import { rotateClaude } from '../src/claudeRotate.mjs'
 import { writeSlot } from '../src/claudeStore.mjs'
 import { getClaudePaths } from '../src/claudePaths.mjs'
+import { recordKey, markLeft, needsLeft } from '../src/claudeActive.mjs'
 import { runListCli } from '../src/cliList.mjs'
 import { runSwitchCli } from '../src/cliSwitch.mjs'
 import { runRotateCli } from '../src/cliRotate.mjs'
 import { createFixture, cred, profile, win } from './tools/claudeFixture.mjs' //cred之屬性給undefined者於JSON中省略
+import { sysErr, createStubs } from './tools/faultFixture.mjs'
 
 
 //偵測未經套件之帳號切換(擴充功能或/login)並標記「可能過期」之槽位, 及切換後之提示; 全程假憑證與暫存資料夾, 不碰真實帳號
 
 
 let fx = null
+let { stub, restore } = createStubs()
+
+//INCOMPLETE, 使槽位不完整之.claude.json(null為移除): 有憑證而沒有可用之帳號資訊, 與讀不到同樣處置
+let INCOMPLETE = [null, '{broken', '{"oauthAccount":{}}', '{"oauthAccount":{"emailAddress":5}}']
+let putFile = (n, file, content) => {
+    let fp = path.join(fx.opt.slotsRoot, `${n}@x.com`, file)
+    fs.rmSync(fp, { force: true })
+    if (content !== null) {
+        fs.writeFileSync(fp, content)
+    }
+}
+//lockMeta, 槽位n之meta.json寫不進去(EROFS不重試)
+let lockMeta = (n) => {
+    let real = stub(fs, 'renameSync', (a, b) => {
+        if (b === path.join(fx.opt.slotsRoot, `${n}@x.com`, 'meta.json')) {
+            throw sysErr('EROFS')
+        }
+        return real(a, b)
+    })
+}
+//UNMARKED, 切換時標記不了之警告: 指名帳號與處置
+let UNMARKED = (n) => `the slot of ${n}@x.com can not be read or marked as possibly stale (code EROFS), sign it in again (claudeLogin) before using it`
 
 let row = (rows, n) => rows.find((r) => r.email === `${n}@x.com`)
 let listRows = () => listClaude(fx.opt)
@@ -34,11 +59,73 @@ describe('unit-claudeActive', function() {
     })
 
     afterEach(() => {
+        restore()
         fx.cleanup()
     })
 
     //externalSwitch, 模擬未經套件之切換(直接改寫使用中之憑證與帳號資訊)
     let externalSwitch = (n) => fx.putLive(n)
+    let recorded = () => Object.values(JSON.parse(fs.readFileSync(path.join(fx.opt.slotsRoot, '_active.json'), 'utf8')))[0].email[0]
+    //toFreshB, 重建b之槽位(不留先前之標記)後切換過去
+    let toFreshB = async () => {
+        fs.rmSync(path.join(fx.opt.slotsRoot, 'b@x.com'), { recursive: true })
+        fx.putSlot('b')
+        await switchClaude('b@x.com', fx.opt)
+    }
+    let isMarked = (n) => {
+        let fp = path.join(fx.opt.slotsRoot, `${n}@x.com`, 'meta.json')
+        return fs.existsSync(fp) && JSON.parse(fs.readFileSync(fp, 'utf8')).stale === true
+    }
+
+    it('先前帳號之槽位標記寫不進去: 切換照常完成而只警告(指名該帳號與處置), 每次切換只警告一次; 目標正是該帳號者仍拒絕(其權杖可能已失效), 使用中之檔不動', async () => {
+        for (let to of ['a', 'b']) {
+            await switchClaude('b@x.com', fx.opt)
+            externalSwitch('c')
+            lockMeta('b')
+            let r = await switchClaude(`${to}@x.com`, fx.opt).catch((err) => err)
+            restore()
+            assert.deepStrictEqual([r.code, r.warnings.filter((w) => w.includes('b@x.com')), fx.liveUuid(), isMarked('b')], [to === 'b' ? 'SLOT_STALE' : undefined, [UNMARKED('b')], to === 'b' ? 'uuid-c' : 'uuid-a', false], to)
+        }
+    })
+
+    it('先前帳號之槽位標記寫不進去而不是切換(claudeList): 不更新紀錄, 下次再判而補標', async () => {
+        await switchClaude('b@x.com', fx.opt)
+        externalSwitch('c')
+        lockMeta('b')
+        await listRows()
+        restore()
+        assert.deepStrictEqual([recorded(), isMarked('b')], ['b', false])
+        assert.deepStrictEqual([await staleNames(), recorded()], [['b'], 'c'])
+    })
+
+    it('先前帳號之槽位不完整(有憑證而.claude.json不見、毀損或沒有可用之email): 同讀不到者, claudeList不更新紀錄而下次再判, claudeSwitch一律標記; 空夾或只剩meta.json者略過', async () => {
+        for (let content of INCOMPLETE) {
+            await toFreshB()
+            externalSwitch('c')
+            putFile('b', '.claude.json', content)
+            await listRows()
+            assert.deepStrictEqual([recorded(), isMarked('b')], ['b', false], String(content))
+            let r = await switchClaude('a@x.com', fx.opt)
+            assert.deepStrictEqual([isMarked('b'), recorded(), r.warnings.filter((w) => w.startsWith('account switched outside')).length], [true, 'a', 1], String(content))
+
+            await toFreshB()
+            externalSwitch('c')
+            putFile('b', '.claude.json', content)
+            await listRows()
+            putFile('b', '.claude.json', JSON.stringify({ oauthAccount: profile('b') })) //其後恢復
+            assert.deepStrictEqual([await staleNames(), recorded()], [['b'], 'c'], String(content))
+        }
+        for (let left of [null, '{"email":"b@x.com"}']) {
+            await toFreshB()
+            externalSwitch('c')
+            for (let file of ['.credentials.json', '.claude.json']) {
+                putFile('b', file, null)
+            }
+            putFile('b', 'meta.json', left)
+            await listRows()
+            assert.deepStrictEqual([recorded(), fs.readdirSync(path.join(fx.opt.slotsRoot, 'b@x.com')), isMarked('b')], ['c', left === null ? [] : ['meta.json'], false], String(left))
+        }
+    })
 
     it('外部切換後: claudeList標記先前使用中帳號之槽位(僅該槽位), 該列不可切換; claudeSwitch拒絕且不改使用中帳號; 該帳號使用中時claudeCapture清除', async () => {
         await switchClaude('b@x.com', fx.opt) //紀錄: b
@@ -49,7 +136,7 @@ describe('unit-claudeActive', function() {
         assert.strictEqual(row(rows, 'a').stale, undefined)
         assert.strictEqual(row(rows, 'c').stale, undefined)
 
-        await assert.rejects(() => switchClaude('b@x.com', fx.opt), (e) => /stale/.test(e.message) && /claudeCapture/.test(e.message) && /claudeLogin/.test(e.message))
+        await assert.rejects(() => switchClaude('b@x.com', fx.opt), (e) => /stale/.test(e.message) && !/claudeCapture/.test(e.message) && /claudeLogin/.test(e.message))
         assert.strictEqual(fx.liveUuid(), 'uuid-c', '拒絕切換不得改動使用中帳號')
 
         externalSwitch('b') //使用者重新登入b
@@ -216,11 +303,11 @@ describe('unit-claudeActive', function() {
         assert.strictEqual(await runListCli([], { opt: fx.opt, out: (s) => out.push(s), err: (s) => out.push(s) }), 0)
         let text = out.join('\n')
         assert.ok(/b@x\.com.*可能過期/.test(text), text)
-        assert.ok(text.includes('claudeCapture') && text.includes('claudeLogin'), text)
+        assert.ok(!text.includes('claudeCapture') && text.includes('claudeLogin'), text)
         let errs = []
         let code = await runSwitchCli(['b@x.com'], { opt: fx.opt, out: () => {}, err: (s) => errs.push(s), observeMs: 0 })
         assert.strictEqual(code, 1)
-        assert.ok(errs.join('\n').includes('claudeCapture'), errs.join('\n'))
+        assert.ok(!errs.join('\n').includes('claudeCapture') && errs.join('\n').includes('claudeLogin'), errs.join('\n'))
         let rout = []
         let rc = await runRotateCli([], { opt: { ...fx.opt, funGetQuota: fx.quota({ a: [win(100)], b: [win(1)], c: [win(2)] }) }, out: (s) => rout.push(s), err: (s) => rout.push(s) })
         assert.strictEqual(rc, 0, rout.join('\n'))
@@ -398,6 +485,122 @@ describe('unit-claudeActive', function() {
         let out = []
         await runRotateCli([], { opt: { ...fx.opt, funGetQuota: fx.quota({ a: [win(100)], b: [win(100)], c: [win(100)] }) }, out: (s) => out.push(s), err: (s) => out.push(s) })
         assert.ok(out.join('\n').includes('b@x.com:已達門檻'), out.join('\n'))
+    })
+
+    //查得使用中憑證已不屬全域設定所記之帳號(a)而兩份檔比對不出者之標記; 四條路徑之接線在unit-claudeLiveOwner
+    describe('markLeft: 全域設定仍記先前帳號時之標記', () => {
+        let MIN = 60000
+        let T = Date.UTC(2026, 11, 25, 0, 0, 0)
+        let p = null
+        let dir = ''
+        let iso = (t) => new Date(t).toISOString()
+        let putRecord = (n, at, id = 'r1') => fs.writeFileSync(path.join(fx.opt.slotsRoot, '_active.json'), JSON.stringify({ [recordKey(p)]: { email: `${n}@x.com`, accountUuid: `uuid-${n}`, at: iso(at), id } }))
+        //putA, a之槽位: 來源、存入時刻(相對於紀錄之時刻T)、access token到期(相對於T)
+        let putA = (source, savedAt, expiresAt = 60 * MIN) => {
+            fx.putSlot('a', { expiresAt: T + expiresAt })
+            fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ email: 'a@x.com', source, savedAt: iso(T + savedAt) }))
+        }
+        let metaText = () => fs.readFileSync(path.join(dir, 'meta.json'), 'utf8')
+        let meta = () => JSON.parse(metaText())
+        let mark = (now = MIN, o = {}) => markLeft(p, 'a@x.com', { now: T + now, ...o })
+        let NONE = { marked: [], unmarked: [], warnings: [] }
+        let MARKED = { ...NONE, marked: ['a@x.com'] }
+        let left = async (now = MIN) => needsLeft(await scanSlot(dir), JSON.parse(fs.readFileSync(path.join(fx.opt.slotsRoot, '_active.json'), 'utf8'))[recordKey(p)], T + now)
+
+        beforeEach(() => {
+            p = getClaudePaths(fx.opt)
+            dir = path.join(fx.opt.slotsRoot, 'a@x.com')
+            putRecord('a', T)
+        })
+
+        it('判準同外部切換偵測: 紀錄之後以claudeLogin寫入、由維持登入換新或核對為最新(且距到期逾10分鐘)者不標, 其餘標記(含切換未成而只寫回其槽位者: 其後該帳號仍在使用); 使用中帳號之紀錄不變', async () => {
+            for (let [source, savedAt, expiresAt, marked] of [
+                ['capture', 1, 60 * MIN, true], ['', 1, 60 * MIN, true],
+                ['login', 1, 0, false], ['login', 0, 0, true],
+                ['renew', 1, 0, false], ['renew', 0, 0, true],
+                ['switch-out', 1, 60 * MIN, true],
+                ['keep', 0, 11 * MIN + 1, false], ['keep', 0, 11 * MIN, true], ['keep', -1, 60 * MIN, true],
+            ]) {
+                putA(source, savedAt, expiresAt)
+                let rec = fs.readFileSync(path.join(fx.opt.slotsRoot, '_active.json'), 'utf8')
+                let label = `${source} ${savedAt} ${expiresAt}`
+                assert.deepStrictEqual(await mark(), marked ? MARKED : NONE, label)
+                assert.deepStrictEqual([meta().stale, meta().staleAt, meta().source, fs.readFileSync(path.join(fx.opt.slotsRoot, '_active.json'), 'utf8')], [marked ? true : undefined, marked ? iso(T + MIN) : undefined, source, rec], label)
+            }
+        })
+
+        it('已標記者不重寫; 第一次即判為最新者, 其後不因時間過去而改標, 至紀錄更新或槽位重寫為止', async () => {
+            putA('capture', 1)
+            await mark()
+            assert.deepStrictEqual([await mark(2 * MIN), meta().staleAt, await left()], [NONE, iso(T + MIN), false])
+
+            putA('keep', 0)
+            assert.strictEqual(await left(), true)
+            assert.deepStrictEqual([await mark(), meta().stale, await left(), await left(59 * MIN)], [NONE, undefined, false, false])
+            assert.deepStrictEqual([await mark(59 * MIN), meta().stale], [NONE, undefined])
+            putRecord('a', T, 'r2') //其間a又使用過
+            assert.deepStrictEqual([await left(59 * MIN), (await mark(59 * MIN)).marked], [true, ['a@x.com']])
+
+            putA('keep', 0)
+            await mark()
+            writeSlot(dir, { credText: cred('a'), oauthAccount: profile('a'), source: 'capture' })
+            assert.deepStrictEqual((await mark()).marked, ['a@x.com'])
+        })
+
+        it('沒有紀錄、紀錄為另一帳號、沒有槽位(含空夾、只剩meta.json): 無從判定, 不標記', async () => {
+            putA('capture', 1)
+            putRecord('b', T)
+            assert.deepStrictEqual([await left(), await mark()], [false, NONE])
+            fs.rmSync(path.join(fx.opt.slotsRoot, '_active.json'))
+            assert.deepStrictEqual([await mark(), meta().stale], [NONE, undefined])
+            putRecord('a', T)
+            for (let file of ['.credentials.json', '.claude.json', 'meta.json']) {
+                fs.rmSync(path.join(dir, file))
+                let names = fs.readdirSync(dir)
+                if (file !== '.credentials.json') {
+                    assert.deepStrictEqual([await mark(), await mark(MIN, { force: true }), fs.readdirSync(dir), names.length === 1 && meta().stale], [NONE, NONE, names, names.length === 1 ? undefined : false], file)
+                }
+            }
+            fs.rmSync(dir, { recursive: true })
+            assert.deepStrictEqual([await mark(), await mark(MIN, { force: true }), fs.existsSync(dir)], [NONE, NONE, false])
+        })
+
+        it('槽位不完整: 有憑證而.claude.json不見、毀損或沒有可用之email者同讀不到(force者一律標記而保留meta.json其餘內容, 其餘拋錯而不動); 缺憑證檔而有帳號資訊者照常標記', async () => {
+            for (let content of INCOMPLETE) {
+                putA('login', 1)
+                putFile('a', '.claude.json', content)
+                let before = metaText()
+                await assert.rejects(() => mark(), { file: '.claude.json' }, String(content))
+                assert.strictEqual(metaText(), before, String(content))
+                assert.deepStrictEqual([await mark(MIN, { force: true }), meta()], [MARKED, { ...JSON.parse(before), stale: true, staleAt: iso(T + MIN) }], String(content))
+            }
+            putA('capture', 1)
+            putFile('a', '.credentials.json', null)
+            assert.deepStrictEqual([await mark(), meta().stale], [MARKED, true])
+        })
+
+        it('標記寫不進去: 供切換使用者(force)只警告並列於unmarked, 其餘拋錯, 下次再判; 判為最新而記不下者(keptFor), 供切換使用者不影響', async () => {
+            putA('capture', 1)
+            lockMeta('a')
+            await assert.rejects(() => mark(), { code: 'EROFS' })
+            assert.deepStrictEqual([await mark(MIN, { force: true }), meta().stale], [{ marked: [], unmarked: ['a@x.com'], warnings: [UNMARKED('a')] }, undefined])
+            restore()
+            putA('keep', 0)
+            lockMeta('a')
+            await assert.rejects(() => mark(), { code: 'EROFS' })
+            assert.deepStrictEqual([await mark(MIN, { force: true }), meta().keptFor], [NONE, undefined])
+        })
+
+        it('槽位讀不到: 供切換使用者(force)一律標記, meta.json亦讀不到者重建; 其餘拋錯而不動, 下次再判; 紀錄為另一帳號者不讀不標', async () => {
+            putA('login', 1)
+            fs.writeFileSync(path.join(dir, 'meta.json'), 'x')
+            putRecord('b', T)
+            assert.deepStrictEqual([await mark(), await mark(MIN, { force: true }), metaText()], [NONE, NONE, 'x'])
+            putRecord('a', T)
+            await assert.rejects(() => mark(), /can not parse meta\.json/)
+            assert.strictEqual(metaText(), 'x')
+            assert.deepStrictEqual([await mark(MIN, { force: true }), meta()], [MARKED, { email: 'a@x.com', stale: true, staleAt: iso(T + MIN) }])
+        })
     })
 
     describe('切換後之提示', () => {

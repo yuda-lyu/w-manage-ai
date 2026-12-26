@@ -1,5 +1,7 @@
 import { getClaudePaths, resolveClaudeExe } from './claudePaths.mjs'
 import { loginClaude, captureClaude, listClaude, getActiveClaude, switchClaude } from './claudeAccounts.mjs'
+import { keepClaude } from './claudeKeep.mjs'
+import { setClaudeCredit, addClaudeCreditUsage, listClaudeCredits, removeClaudeCredit } from './claudeCredit.mjs'
 import { rotateClaude, startRotateClaude } from './claudeRotate.mjs'
 import { getWatchClaude, stopWatchClaude } from './claudeWatch.mjs'
 
@@ -17,10 +19,15 @@ let WManageAi = {
     listClaude,
     getActiveClaude,
     switchClaude,
+    keepClaude,
     rotateClaude,
     startRotateClaude,
     getWatchClaude,
     stopWatchClaude,
+    setClaudeCredit,
+    addClaudeCreditUsage,
+    listClaudeCredits,
+    removeClaudeCredit,
 }
 
 

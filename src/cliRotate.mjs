@@ -2,7 +2,10 @@ import WManageAi from './WManageAi.mjs'
 import { isEmail } from './claudeStore.mjs'
 import { MIN_ACCOUNTS } from './claudeMulti.mjs'
 import { getSessionHint } from './claudeSwitchLog.mjs'
-import { EXIT, fmtTime, makeEmit, parseFlags, toNum, toInt, singleHelp } from './cliCommon.mjs'
+import { SLOTS_BUSY_REASON, ALREADY_REASON } from './claudeRotate.mjs'
+import { STOP_WAIT_MS } from './claudeWatch.mjs'
+import { createKeepShow } from './cliKeep.mjs'
+import { EXIT, makeEmit, parseFlags, toNum, toInt, watcherLines, stopWaitText, stopWatchText, onStopSignals, singleHelp } from './cliCommon.mjs'
 
 
 let { rotateClaude, startRotateClaude, getWatchClaude, stopWatchClaude } = WManageAi
@@ -61,7 +64,7 @@ function parseRotateArgs(args) {
 function toText(r, threshold) {
     let used = r.usedPercent === null ? '未知' : `${r.usedPercent}%`
     let cs = r.candidates.map((c) => {
-        let s = { 'ok': '可用', 'blocked': '已達門檻', 'unknown': '額度未知', 'login-expired': '登入已過期', 'stale': '槽位可能過期(略過)' }[c.state]
+        let s = { 'ok': '可用', 'blocked': '已達門檻', 'unknown': '額度未知', 'login-expired': '登入已過期', 'stale': '槽位可能過期(略過)', 'invalid-credentials': '須重新登入(略過)', 'unreadable': '槽位讀不到(略過)' }[c.state]
         return `${c.email}:${s}${c.usedPercent === undefined ? '' : ` ${c.usedPercent}%`}${c.until ? ` 至${c.until}` : ''}`
     }).join('; ')
     let t = {
@@ -71,16 +74,17 @@ function toText(r, threshold) {
         'not-in-list': `使用中帳號 ${r.from || '(無)'} 不在清單內, 不動作`,
         'quota-error': `查不到 ${r.from} 之額度, 不動作: ${r.reason}`,
         'exhausted': `${r.from} 已達門檻(${used}), 但清單內已無可用帳號`,
-        'changed': `判斷期間使用中帳號已被他方切換, 不動作`,
+        'changed': r.reason === ALREADY_REASON ? `使用中之登入經查證本即屬 ${r.from}, 已更正全域設定, 不需切換` : '判斷期間使用中帳號已被他方切換, 不動作',
+        'owner-unconfirmed': `未能確認使用中之登入屬於哪個帳號, 不切換, 下次再試: ${r.reason}`,
         'switch-incomplete': `前一次切換未完成, 不動作(以 node claudeSwitch.mjs <email> 切換至任一帳號即可處置): ${r.reason}`,
-        'busy': `另一個輪換正在執行, 本次略過`,
+        'busy': r.reason === SLOTS_BUSY_REASON ? '槽位正在換新或寫入, 本次略過' : '另一個輪換正在執行, 本次略過',
         'error': `執行失敗: ${r.reason}${Array.isArray(r.missing) && r.missing.length > 0 ? `(未收錄: ${r.missing.join(', ')})` : ''}`,
     }[r.action]
     return `${t}${cs ? ` [${cs}]` : ''}${r.warnings.map((w) => `\n  注意: ${w}`).join('')}`
 }
 
 
-let errText = (err) => `執行失敗: ${err.message}${Array.isArray(err.missing) ? `(未收錄: ${err.missing.join(', ')})` : ''}`
+let errText = (err) => `執行失敗: ${err.message}${Array.isArray(err.missing) ? `(未收錄: ${err.missing.join(', ')})` : ''}${(err.warnings ?? []).map((w) => `\n  注意: ${w}`).join('')}`
 
 
 let stopText = {
@@ -91,24 +95,12 @@ let stopText = {
 }
 
 
-function watcherLines(w) {
-    return [
-        `pid: ${w.pid}`,
-        `模式: ${w.mode}`,
-        `起始: ${fmtTime(w.startedAt)}`,
-        `心跳: ${fmtTime(w.heartbeatAt)}`,
-        `間隔: ${w.intervalMs / 60000}分鐘, 門檻: ${w.threshold}%`,
-        `log: ${w.log === '' ? '(無)' : w.log}`,
-    ]
-}
-
-
 /**
  * 執行claudeRotate.mjs(可注入, 供測試); 回傳離開碼
  *
  * @param {Array} args 輸入命令列參數
- * @param {Object} [env={}] 輸入執行環境: opt為轉傳各函數之設定(slotsRoot、configDir、globalConfigPath、funGetQuota), extra為另轉傳startRotateClaude之設定, out為輸出函數, now為取現在時間之函數, onStart為常駐啟動後以控制代碼呼叫之函數, handleSignals為是否接收SIGINT與SIGTERM並正常停止, env為切換後提示所讀之環境變數(預設process.env)
- * @returns {Promise} 回傳Promise, resolve為離開碼: 0=正常(未達門檻、已切換、不在清單、另一個輪換執行中、已有監看者、監看正常結束); 1=執行失敗、查不到額度、前一次切換未完成(只檢查一次時)、停止請求逾時; 2=參數錯誤; 3=清單內已無可用帳號; 4=本機可用帳號不足2個
+ * @param {Object} [env={}] 輸入執行環境: opt為轉傳各函數之設定(slotsRoot、configDir、globalConfigPath、funGetQuota), extra為另轉傳startRotateClaude之設定, out為輸出函數, now為取現在時間之函數, onStart為常駐啟動後以控制代碼呼叫之函數, handleSignals為是否接收SIGINT與SIGTERM並正常停止(進行中之檢查與維持處理完才結束, 其間再收到者不中斷), env為切換後提示所讀之環境變數(預設process.env)
+ * @returns {Promise} 回傳Promise, resolve為離開碼: 0=正常(未達門檻、已切換、不在清單、另一個輪換執行中、已有監看者、監看正常結束); 1=執行失敗、查不到額度、前一次切換未完成、未能確認使用中之登入屬於哪個帳號(以上只檢查一次時)、停止請求逾時; 2=參數錯誤; 3=清單內已無可用帳號; 4=本機可用帳號不足2個
  */
 async function runRotateCli(args, env = {}) {
     let opt = env.opt ?? {}
@@ -157,14 +149,17 @@ async function runRotateCli(args, env = {}) {
 
     if (cfg.mode === 'stop') {
         try {
-            let r = await stopWatchClaude({ ...opt, ...(env.stopOpt ?? {}) })
-            let t = {
-                'none': '無存活之監看者, 不需停止',
-                'stopped': `監看者(pid ${r.watcher && r.watcher.pid})已停止並移除登錄`,
-                'gone': `監看者(pid ${r.watcher && r.watcher.pid})之行程已不存在`,
-                'timeout': `停止請求逾時, 監看者(pid ${r.watcher && r.watcher.pid})尚未結束(請求已撤回)`,
-            }[r.state]
-            emit(t)
+            let r = await stopWatchClaude({
+                ...opt,
+                ...(env.stopOpt ?? {}),
+                onTrace: (e) => {
+                    if (e.type === 'request') {
+                        emit(stopWaitText(e.timeoutMs))
+                    }
+                    env.stopOpt?.onTrace?.(e)
+                },
+            })
+            emit(stopWatchText(r))
             return r.ok ? EXIT.ok : EXIT.fail
         }
         catch (err) {
@@ -180,7 +175,7 @@ async function runRotateCli(args, env = {}) {
             if (r.action === 'single') {
                 helpSingle(r)
             }
-            return { 'quota-error': EXIT.fail, 'switch-incomplete': EXIT.fail, 'exhausted': EXIT.exhausted, 'single': EXIT.single }[r.action] ?? EXIT.ok
+            return { 'quota-error': EXIT.fail, 'switch-incomplete': EXIT.fail, 'owner-unconfirmed': EXIT.fail, 'exhausted': EXIT.exhausted, 'single': EXIT.single }[r.action] ?? EXIT.ok
         }
         catch (err) {
             emit(errText(err))
@@ -192,7 +187,7 @@ async function runRotateCli(args, env = {}) {
     let handle = null
     let single = false
     let first = true
-    let shown = '' //上一次印出之未完成切換, 狀態未變者不逐次重複
+    let shown = '' //上一次印出之未完成切換、錯誤或未能確認帳號, 狀態未變者不逐次重複
     try {
         handle = startRotateClaude({
             ...opt,
@@ -202,9 +197,10 @@ async function runRotateCli(args, env = {}) {
             stopAfterSwitch: cfg.untilSwitched,
             singleton: true,
             logPath: cfg.log,
+            onKeep: createKeepShow(emit), //順帶維持登入而有動作或須處置者
             ...(env.extra ?? {}),
             onResult: (r) => {
-                let text = r.action === 'switch-incomplete' ? toText(r, cfg.threshold) : ''
+                let text = ['switch-incomplete', 'owner-unconfirmed', 'error'].includes(r.action) ? toText({ ...r, candidates: [] }, cfg.threshold) : '' //候選之明細每次可能不同, 不計
                 if (text === '' || text !== shown) {
                     emitResult(r)
                 }
@@ -233,14 +229,14 @@ async function runRotateCli(args, env = {}) {
     if (env.onStart) {
         env.onStart(handle)
     }
-    if (env.handleSignals) {
-        for (let sig of ['SIGINT', 'SIGTERM']) {
-            process.once(sig, () => {
-                handle.stop()
-            })
-        }
-    }
+    let off = env.handleSignals
+        ? onStopSignals(() => {
+            emit(stopWaitText(STOP_WAIT_MS))
+            handle.stop()
+        })
+        : null
     let d = await handle.done
+    off?.()
     emit(`監看已停止: ${single ? '本機帳號不足, 備妥後再啟動' : (stopText[d.reason] ?? d.reason)}`)
     if (single) {
         return EXIT.single
