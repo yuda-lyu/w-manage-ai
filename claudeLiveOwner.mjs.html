@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    
+    <meta charset="utf-8">
+    <title>claudeLiveOwner.mjs - Documentation</title>
+    
+    
+    <script src="scripts/prettify/prettify.js"></script>
+    <script src="scripts/prettify/lang-css.js"></script>
+    <!--[if lt IE 9]>
+      <script src="//html5shiv.googlecode.com/svn/trunk/html5.js"></script>
+    <![endif]-->
+    <link type="text/css" rel="stylesheet" href="styles/prettify.css">
+    <link type="text/css" rel="stylesheet" href="styles/jsdoc.css">
+    <script src="scripts/nav.js" defer></script>
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body>
+
+<input type="checkbox" id="nav-trigger" class="nav-trigger" />
+<label for="nav-trigger" class="navicon-button x">
+  <div class="navicon"></div>
+</label>
+
+<label for="nav-trigger" class="overlay"></label>
+
+<nav >
+    
+    
+    <h2><a href="index.html">Home</a></h2><h3>Namespaces</h3><ul><li><a href="WManageAi.html">WManageAi</a></li><li><a href="WManageAiEvent.html">WManageAiEvent</a></li></ul><h3>Global</h3><ul><li><a href="global.html#accountOf">accountOf</a></li><li><a href="global.html#ackEvent">ackEvent</a></li><li><a href="global.html#ackInbox">ackInbox</a></li><li><a href="global.html#acquireDirLock">acquireDirLock</a></li><li><a href="global.html#acquireSlotsLock">acquireSlotsLock</a></li><li><a href="global.html#acquireTargetLock">acquireTargetLock</a></li><li><a href="global.html#acquireTargetLockHandover">acquireTargetLockHandover</a></li><li><a href="global.html#addClaudeCreditUsage">addClaudeCreditUsage</a></li><li><a href="global.html#appendLine">appendLine</a></li><li><a href="global.html#buildEvent">buildEvent</a></li><li><a href="global.html#buildWatchTaskXml">buildWatchTaskXml</a></li><li><a href="global.html#captureClaude">captureClaude</a></li><li><a href="global.html#chkMinutes">chkMinutes</a></li><li><a href="global.html#cleanDone">cleanDone</a></li><li><a href="global.html#cleanTemps">cleanTemps</a></li><li><a href="global.html#closeTarget">closeTarget</a></li><li><a href="global.html#compareCred">compareCred</a></li><li><a href="global.html#dueEvents">dueEvents</a></li><li><a href="global.html#ensureEventHub">ensureEventHub</a></li><li><a href="global.html#ensureEventToken">ensureEventToken</a></li><li><a href="global.html#estimate">estimate</a></li><li><a href="global.html#eventSend">eventSend</a></li><li><a href="global.html#execTree">execTree</a></li><li><a href="global.html#findOwner">findOwner</a></li><li><a href="global.html#formatHookSummary">formatHookSummary</a></li><li><a href="global.html#getActiveClaude">getActiveClaude</a></li><li><a href="global.html#getClaudePaths">getClaudePaths</a></li><li><a href="global.html#getClaudeVersion">getClaudeVersion</a></li><li><a href="global.html#getCredInfo">getCredInfo</a></li><li><a href="global.html#getEventHookConfig">getEventHookConfig</a></li><li><a href="global.html#getEventPaths">getEventPaths</a></li><li><a href="global.html#getEventPort">getEventPort</a></li><li><a href="global.html#getRenewEnv">getRenewEnv</a></li><li><a href="global.html#getWatchClaude">getWatchClaude</a></li><li><a href="global.html#identifyLive">identifyLive</a></li><li><a href="global.html#isUnsure">isUnsure</a></li><li><a href="global.html#keepClaude">keepClaude</a></li><li><a href="global.html#keepWith">keepWith</a></li><li><a href="global.html#listClaude">listClaude</a></li><li><a href="global.html#listClaudeCredits">listClaudeCredits</a></li><li><a href="global.html#listKeptTimers">listKeptTimers</a></li><li><a href="global.html#listSlotDirs">listSlotDirs</a></li><li><a href="global.html#loginClaude">loginClaude</a></li><li><a href="global.html#normEmail">normEmail</a></li><li><a href="global.html#openReceiver">openReceiver</a></li><li><a href="global.html#openSwitchLog">openSwitchLog</a></li><li><a href="global.html#openTimers">openTimers</a></li><li><a href="global.html#parseAutostartArgs">parseAutostartArgs</a></li><li><a href="global.html#parseCreditArgs">parseCreditArgs</a></li><li><a href="global.html#parseKeepArgs">parseKeepArgs</a></li><li><a href="global.html#parseRotateArgs">parseRotateArgs</a></li><li><a href="global.html#probeHub">probeHub</a></li><li><a href="global.html#readCreditOf">readCreditOf</a></li><li><a href="global.html#readJsonFile">readJsonFile</a></li><li><a href="global.html#readJsonState">readJsonState</a></li><li><a href="global.html#readMarker">readMarker</a></li><li><a href="global.html#readSlot">readSlot</a></li><li><a href="global.html#readTokenState">readTokenState</a></li><li><a href="global.html#recoverSlots">recoverSlots</a></li><li><a href="global.html#registerWatch">registerWatch</a></li><li><a href="global.html#removeClaudeCredit">removeClaudeCredit</a></li><li><a href="global.html#renewSlot">renewSlot</a></li><li><a href="global.html#resolveClaudeExe">resolveClaudeExe</a></li><li><a href="global.html#rotateClaude">rotateClaude</a></li><li><a href="global.html#runAckCli">runAckCli</a></li><li><a href="global.html#runAutostartCli">runAutostartCli</a></li><li><a href="global.html#runCreditCli">runCreditCli</a></li><li><a href="global.html#runHook">runHook</a></li><li><a href="global.html#runHookConfigCli">runHookConfigCli</a></li><li><a href="global.html#runHubCli">runHubCli</a></li><li><a href="global.html#runKeepCli">runKeepCli</a></li><li><a href="global.html#runListCli">runListCli</a></li><li><a href="global.html#runRotateCli">runRotateCli</a></li><li><a href="global.html#runSendCli">runSendCli</a></li><li><a href="global.html#runStreamCli">runStreamCli</a></li><li><a href="global.html#runSwitchCli">runSwitchCli</a></li><li><a href="global.html#runWaitCli">runWaitCli</a></li><li><a href="global.html#seeActive">seeActive</a></li><li><a href="global.html#setClaudeCredit">setClaudeCredit</a></li><li><a href="global.html#settleLive">settleLive</a></li><li><a href="global.html#settleRenew">settleRenew</a></li><li><a href="global.html#startEventHub">startEventHub</a></li><li><a href="global.html#startKeep">startKeep</a></li><li><a href="global.html#startLoop">startLoop</a></li><li><a href="global.html#startRotateClaude">startRotateClaude</a></li><li><a href="global.html#stopWatchClaude">stopWatchClaude</a></li><li><a href="global.html#streamEvent">streamEvent</a></li><li><a href="global.html#stringifyLike">stringifyLike</a></li><li><a href="global.html#switchClaude">switchClaude</a></li><li><a href="global.html#toCredit">toCredit</a></li><li><a href="global.html#toUsage">toUsage</a></li><li><a href="global.html#waitEvent">waitEvent</a></li><li><a href="global.html#withAnswer">withAnswer</a></li><li><a href="global.html#withDirLocks">withDirLocks</a></li><li><a href="global.html#withSlotsLock">withSlotsLock</a></li><li><a href="global.html#writeSlot">writeSlot</a></li><li><a href="global.html#writeTextAtomic">writeTextAtomic</a></li></ul>
+    
+</nav>
+
+<div id="main">
+    
+    <h1 class="page-title">claudeLiveOwner.mjs</h1>
+    
+
+    
+
+
+
+    
+    <section>
+        <article>
+            <pre class="prettyprint source linenums"><code>import isestr from 'wsemi/src/isestr.mjs'
+import isobj from 'wsemi/src/isobj.mjs'
+import pmTimeout from 'wsemi/src/pmTimeout.mjs'
+import { getCredInfo, loginGap, isSameLogin, isEmail, normEmail, isBlank } from './claudeStore.mjs'
+import { credOf, slotUuid, profileEmail, accountOf, slotOfMail } from './claudeSlots.mjs'
+import { findOwner } from './claudeOwner.mjs'
+import { safeEmail } from './claudeSwitchLog.mjs'
+
+
+//使用中之登入屬於誰(R19): 維持、切換、自動輪換(經切換)、收錄四條路徑之第一步, 一律由identifyLive認定, 其後之比較新舊與存回見claudeAccounts之settleLive; 各路徑只決定其後自己之事
+//本機檔案之認定(claudeOwner之findOwner)在憑證不帶accountUuid時只能信全域設定之email, 而登入時兩份檔各自寫入, 可能分屬兩個帳號; 認定無法由本機內容佐證者, 以w-dispatch-ai之getQuotaClaude(opt.useProfile)問一次該權杖屬於誰
+//只在須問時連網(isUnsure): 平常之切換、維持與收錄不連網, 離線可用. 問與不問皆不看哪一份較新: 使用中者可能是另一帳號之登入, 認定所屬之後才談得上孰新
+
+
+//ASK_MS, 問一次之時限
+let ASK_MS = 10000
+
+
+//MAX_ASKS, 一次動作最多問幾次: 問得之後憑證又變者再問一次, 仍變者視為問不到
+let MAX_ASKS = 2
+
+
+//askOwner, 問一次使用中之權杖屬於哪個帳號(只讀, 不換新; 呼叫端不得持有槽位鎖與Claude Code之鎖): 回傳{ email, why }, 問不到者email為'', why為原因類別
+async function askOwner({ p, funGetQuota, askMs = ASK_MS }) {
+    let q = null
+    try {
+        q = await pmTimeout(Promise.resolve(funGetQuota('', { useProfile: true, timeoutMs: askMs, ...(p.relocated ? { configDir: p.configDir } : {}) })), askMs)
+    }
+    catch (err) {
+        return { email: '', why: err instanceof Error &amp;&amp; err.code === 'TIMEOUT' ? 'timeout' : 'exception' }
+    }
+    if (isobj(q) &amp;&amp; isEmail(q.email)) {
+        return { email: normEmail(q.email), why: '' }
+    }
+    let why = isobj(q) ? [q.profileErrorType, q.errorType].find((v) => isestr(v) &amp;&amp; /^[a-z-]{1,40}$/.test(v)) : undefined
+    return { email: '', why: why ?? 'unknown' }
+}
+
+
+//loginInfoOf, 槽位所存之登入(getCredInfo之結果), 見credOf
+let loginInfoOf = (slot) => getCredInfo(credOf(slot))
+
+
+/**
+ * 所認定之帳號是否須連網查證
+ *
+ * 不須者: 憑證帶accountUuid且即全域設定或該槽位所記者; 憑證與該槽位所存者逐字相同(權杖相同者已由findOwner認出); 登入期限與該槽位完全相同(即同一次登入之換發)而沒有其他槽位相差在60秒以內.
+ *
+ * 與該槽位之期限只差數秒者仍須問: 另一帳號於一分鐘內登入而該帳號之槽位仍存舊登入者, 離線看來與同一次登入無異.
+ *
+ * @param {Object} o 輸入{ live, owner, slots }, live為readLive之結果(cred不可為null), owner為所認定者{ email, slot }(沒有槽位者slot為null), slots為scanSlots之結果(含讀不到者)
+ * @returns {Boolean} 回傳是否須查證
+ */
+function isUnsure({ live, owner, slots }) {
+    let info = getCredInfo(live.cred.json)
+    let { slot } = owner
+    let known = [live.oauthAccount ? live.oauthAccount.accountUuid : '', slot === null ? '' : slotUuid(slot)]
+    if (info.accountUuid !== '' &amp;&amp; known.includes(info.accountUuid)) {
+        return false
+    }
+    if (slot !== null &amp;&amp; slot.credText === live.cred.text) {
+        return false
+    }
+    return slot === null || loginGap(info, loginInfoOf(slot)) !== 0 || slots.some((s) => s !== slot &amp;&amp; isSameLogin(info, loginInfoOf(s)))
+}
+
+
+/**
+ * 認定使用中之登入屬於誰, 不寫檔: 先以本機檔案認定(findOwner: 帳號識別、權杖與任一槽位相同、未完成切換之目標、全域設定之email), 佐證不了者(isUnsure)與完全認不出者以該權杖問一次
+ *
+ * @param {Object} o 輸入{ live, slots, marker, answerOf }, live為readLive之結果(cred不可為null), slots為scanSlots之結果(含讀不到者: 其憑證檔可讀者照比), marker為readMarker之結果, answerOf見withAnswer
+ * @returns {Object} 回傳null為須先問(見withAnswer); 否則為{ state, by, asked, email, slot, named, why }: state為'sure'(本機檔案足以認定, 或已問得)、'unknown'(問不到, 以本機檔案所認定者為準, why為原因類別)或'none'(認不出: 本機檔案無從認定而又問不到, email為''); by同findOwner, 問得為另一帳號者為'asked'; asked為是否由問得之答案認定; email與named為使用中之登入所屬、全域設定所記之帳號之名稱(見claudeSlots之accountOf; 後者沒有為''), 相同者即同一帳號; slot為所屬帳號之槽位(可能為讀不到者, 帶err), 沒有槽位者為null, 槽位夾內容全空(見claudeStore之isBlank)者亦是
+ */
+function identifyLive({ live, slots, marker, answerOf }) {
+    let config = accountOf(live, slots)
+    let named = config.email
+    let { accountUuid } = getCredInfo(live.cred.json)
+    let owner = findOwner({ live, slots, marker })
+    let none = (why) => ({ state: 'none', by: '', asked: false, email: '', slot: null, named, why })
+    let ofOwner = (o) => ({ by: owner.by, email: owner.email, slot: owner.slot !== null &amp;&amp; isBlank(owner.slot) ? null : owner.slot, named, why: '', ...o })
+    if (owner !== null &amp;&amp; (['uuid', 'text'].includes(owner.by) || !isUnsure({ live, owner, slots }))) {
+        return ofOwner({ state: 'sure', asked: false })
+    }
+    if (owner === null &amp;&amp; accountUuid !== '') {
+        return none('mixed') //憑證自帶識別而與全域設定及各槽位皆不合者, 亦可能為登入進行中, 不問
+    }
+    let a = answerOf(live.cred.text)
+    if (a === null) {
+        return null
+    }
+    if (a.email === '') {
+        return owner === null ? none(a.why) : ofOwner({ state: 'unknown', asked: false, why: a.why })
+    }
+    //答案為該帳號現在之email: 即全域設定所記者為該帳號, 否則依槽位所記對到帳號, 沒有槽位記有者為尚無槽位之帳號
+    let isConfig = a.email === profileEmail(live.oauthAccount)
+    let slot = isConfig ? config.slot : slotOfMail(a.email, slots, accountUuid)
+    let email = isConfig ? named : (slot?.email ?? a.email)
+    if (!isConfig &amp;&amp; slot === null &amp;&amp; [named, owner?.email].includes(email)) {
+        return none('name-taken') //尚無槽位之帳號, 其現在之email恰為全域設定所記(或本機檔案所認定)之帳號之槽位夾名: 不得當成該帳號
+    }
+    if (owner !== null &amp;&amp; email === owner.email) {
+        return ofOwner({ state: 'sure', asked: true })
+    }
+    return { state: 'sure', by: email === named ? 'email' : 'asked', asked: true, email, slot, named, why: '' }
+}
+
+
+/**
+ * 執行一個可能須先問帳號之動作(run, 於槽位鎖內重讀重判並寫入); 問時不持有任何槽位鎖或Claude Code之鎖
+ *
+ * 先以peek於鎖外試判, 須問者問一次再執行run; run於鎖內所見之憑證不是問過之那一份者(其間已變), 不寫入即返回, 再問一次後重新執行; 仍變者視為問不到.
+ *
+ * @param {Object} o 輸入{ p, funGetQuota, askMs, onAsked }, p為getClaudePaths之結果, funGetQuota見keepClaude, onAsked為每次問得後以{ email, why }呼叫之函數(可不給)
+ * @param {Function} peek 輸入鎖外試判之函數(answerOf) => Promise, 須呼叫answerOf而不寫任何檔; 拋錯忽略(由run重判時拋出)
+ * @param {Function} run 輸入執行函數(answerOf) => Promise; answerOf(憑證原文)回傳{ email, why }(email為''者問不到), 回傳null者須先問, run應不寫入任何檔即返回(其回傳值不用), 稍後會再被呼叫
+ * @returns {Promise} 回傳Promise, resolve為run之結果
+ */
+async function withAnswer({ p, funGetQuota, askMs, onAsked }, peek, run) {
+    let asked = null
+    let count = 0
+    let need = null //待問之憑證原文
+    let answerOf = (credText) => {
+        if (asked !== null &amp;&amp; asked.credText === credText) {
+            return asked
+        }
+        if (count >= MAX_ASKS) {
+            return { email: '', why: 'changed' }
+        }
+        need = credText
+        return null
+    }
+    try {
+        await peek(answerOf)
+    }
+    catch (err) {
+        //試判不出者由run於鎖內重判
+    }
+    for (;;) {
+        if (need !== null) {
+            let credText = need
+            need = null
+            count++
+            asked = { credText, ...await askOwner({ p, funGetQuota, askMs }) }
+            onAsked?.(asked)
+        }
+        let r = await run(answerOf)
+        if (need === null) {
+            return r
+        }
+    }
+}
+
+
+//ownerNote, 使用中之登入不屬全域設定所記之帳號(named, 沒有為'')時, 各處警告與錯誤共用之前半句
+let ownerNote = (email, named) => `the live credentials belong to ${safeEmail(email)} while the global config names ${named === '' ? 'no account' : safeEmail(named)}`
+
+
+export { isUnsure, identifyLive, withAnswer, ownerNote }
+</code></pre>
+        </article>
+    </section>
+
+
+
+
+    
+    
+</div>
+
+<br class="clear">
+
+<footer>
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sat Dec 26 2026 19:57:38 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+</footer>
+
+<script>prettyPrint();</script>
+<script src="scripts/polyfill.js"></script>
+<script src="scripts/linenumber.js"></script>
+
+
+
+</body>
+</html>
