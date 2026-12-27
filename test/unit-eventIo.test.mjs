@@ -1135,10 +1135,10 @@ describe('unit-eventIo', function() {
                 assert.deepStrictEqual([err.name, err.code, err.message], ['Error', code, `can not write b.json: operation failed (code ${code})`])
                 assert.strictEqual(read(fp), 'old')
             }
-            //目標為資料夾: 未進到寫入即被拒, 沒有系統錯誤代碼
+            //目標為資料夾: 未進到寫入即被拒, code為EISDIR(wsemi 1.9.128起)
             let err = fail(fx.root, 'x')
             assert.ok(err instanceof Error)
-            assert.deepStrictEqual([err.name, 'code' in err, err.message], ['Error', false, `can not write ${path.basename(fx.root)}: invalid fp: must be a file or not exist`])
+            assert.deepStrictEqual([err.name, err.code, err.message], ['Error', 'EISDIR', `can not write ${path.basename(fx.root)}: invalid fp: must be a file or not exist`])
         })
 
         it('寫入中之暫存檔(現行與舊形式)不被當成事件', () => {
