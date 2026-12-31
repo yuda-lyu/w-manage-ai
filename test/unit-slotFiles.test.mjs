@@ -207,12 +207,12 @@ describe('unit-slotFiles', function() {
             restore()
             assert.deepEqual(slotText('a'), before)
 
-            //failRead, 使該槽位憑證之前times次讀取失敗
-            let failRead = (times) => {
+            //failRead, 使該槽位憑證之前times次讀取失敗(所拋之錯誤為err)
+            let failRead = (times, err = sysErr('EBUSY')) => {
                 let n = 0
                 let real = stub(fs, 'readFileSync', (f, ...a) => {
                     if (String(f) === slotFile('a', '.credentials.json') && ++n <= times) {
-                        throw sysErr('EBUSY')
+                        throw err
                     }
                     return real(f, ...a)
                 })
@@ -224,10 +224,12 @@ describe('unit-slotFiles', function() {
 
             fs.writeFileSync(slotFile('a', '.credentials.json'), before[0])
             fs.rmSync(backupDir(), { recursive: true })
-            failRead(Infinity)
-            assert.deepEqual((await captureClaude(fx.opt)).warnings, ['the credentials this slot had could not be read (code EBUSY), so no copy of them was kept in the _backup folder'])
-            restore()
-            assert.deepEqual([slotText('a')[0], backups()], [read(credPath()), []])
+            for (let [err, code] of [[sysErr('EBUSY'), 'EBUSY'], [new Error('SENTINEL-PATH'), 'unknown']]) { //錯誤不帶代碼者寫為unknown
+                failRead(Infinity, err)
+                assert.deepEqual((await captureClaude(fx.opt)).warnings, [`the credentials this slot had could not be read (code ${code}), so no copy of them was kept in the _backup folder`])
+                restore()
+                assert.deepEqual([slotText('a')[0], backups()], [read(credPath()), []])
+            }
         })
 
         it('先前使用中帳號之槽位毀損而無從標記過期: 偵測記警告(不含內容), 仍收錄目前之帳號', async function() {

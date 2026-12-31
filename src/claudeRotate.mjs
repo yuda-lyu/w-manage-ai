@@ -8,7 +8,7 @@ import getTrace from 'wsemi/src/getTrace.mjs'
 import getQuotaClaude from 'w-dispatch-ai/src/quota/getQuotaClaude.mjs'
 import { getClaudePaths, resolveClaudeExe } from './claudePaths.mjs'
 import { withDirLocks, lockNotes } from './dirLock.mjs'
-import { readJsonFile, writeTextAtomic, normEmail, isEmail, getCredInfo } from './claudeStore.mjs'
+import { readJsonFile, writeTextAtomic, normEmail, isMailShape, isEmail, getCredInfo, isBadName } from './claudeStore.mjs'
 import { scanSlots, mailOf, accountOf, isTwin, targetOf } from './claudeSlots.mjs'
 import { hasLeft, settleSlots, SLOTS_WAIT_MS } from './claudeSlotsLock.mjs'
 import { readActive, switchClaude, canSwitchTo, detectExternal, unreadableErr } from './claudeAccounts.mjs'
@@ -137,7 +137,7 @@ async function rotateWith(cfg) {
     let now = Date.now()
     let given = (cfg.emails ?? []).map((e) => targetOf(e, live, all))
     let missing = (cfg.emails ?? []).filter((e, i) => given[i] === null)
-    let picked = cfg.emails === null ? all.filter((s) => (s.info.valid || s.err) && isEmail(s.email)) : given.filter((s) => s !== null) //給了emails而憑證無效或讀不到者仍列入, 於候選略過: 一個帳號須處置, 不得使整份清單停擺
+    let picked = cfg.emails === null ? all.filter((s) => (s.info.valid || s.err) && isMailShape(s.email)) : given.filter((s) => s !== null) //給了emails而憑證無效或讀不到者, 及夾名不合現行規則者(claudeStore之BAD_NAME, 同讀不到)仍列入, 於候選略過: 一個帳號須處置, 不得使整份清單停擺
     let slots = Object.fromEntries(toAccounts(picked, accountOf(live, all).slot, now).map((s) => [s.email, s])) //帳號名稱 -> 槽位
     let emails = Object.keys(slots)
     let total = cfg.emails === null ? all.length : emails.length + missing.length //清單之帳號數; 未給emails者為全部槽位數(含憑證無效者, 同列表與切換)
@@ -196,6 +196,9 @@ async function core({ p, emails, threshold, includeScoped, funGetQuota, slots, s
     }
 
     //使用中帳號之槽位讀不到者切換必被拒, 不必查額度
+    if (isBadName(slots[from])) {
+        throw new Error(`the email of the account in use (${safeEmail(from)}) can not be used as an account name, so it is not switched automatically: switch to another account with claudeSwitch`) //重新登入亦存不進槽位, 處置不同於讀不到者
+    }
     if (slots[from].err) {
         throw unreadableErr(slots[from])
     }

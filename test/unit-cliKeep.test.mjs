@@ -8,6 +8,7 @@ import WManageAi from '../src/WManageAi.mjs'
 import { startKeep, IN_USE, RENEWED, LIVE_GONE, NOT_OWNER, KEEP_EVERY_MS, ACCOUNT_MAX_MS } from '../src/claudeKeep.mjs'
 import { registerWatch, stopWatch, readWatchFile, KEEP_WATCH_NAME, STOP_WAIT_MS } from '../src/claudeWatch.mjs'
 import { parseKeepArgs, accountText, STATE_TEXT, STATE_EXIT, runKeepCli } from '../src/cliKeep.mjs'
+import { BAD_NAME } from '../src/claudeStore.mjs'
 import { runListCli } from '../src/cliList.mjs'
 import { runRotateCli } from '../src/cliRotate.mjs'
 import { runSwitchCli } from '../src/cliSwitch.mjs'
@@ -151,13 +152,14 @@ describe('unit-cliKeep', function() {
 
         it('每種結果之文字(帳號不可用者寫明由誰做什麼)', function() {
             let t = (state, reason = '', active = false, o = {}) => accountText({ email: 'a@x.com', active, state, reason, ...o })
+            let badName = '其名稱不可作帳號名稱(含控制或格式字元、以點結尾, 或為 Windows 保留名), 不可切換亦不維持, 內容未動; 該帳號之 email 合規則者, 請使用者執行 node claudeLogin.mjs 重新登入另建槽位, 確認後再刪除此資料夾'
             let gone = (state, reason, switchable, o = {}) => t('relogin', 'x', true, { slot: { state, reason, switchable }, ...o })
             assert.deepEqual([
                 t('current', '', true), t('saved', '', true), t('settling', 'claude.json', true), t('no-slot', '', true), t('slot-newer', '', true),
                 t('failed', 'R', true), t('relogin', 'x', true), t('busy', 'x', true), t('unreadable', 'meta.json', true),
                 t('valid'), t('renewed'), t('renewed', RENEWED.cleared), t('renewed', RENEWED.earlier),
-                t('in-use', IN_USE.other), t('in-use', IN_USE.live), t('in-use', IN_USE.mixed), t('in-use', IN_USE.noFile),
-                t('failed', 'R'), t('relogin', 'x'), t('busy', 'x'), t('unreadable', 'meta.json'),
+                t('in-use', IN_USE.other), t('in-use', IN_USE.live), t('in-use', IN_USE.mixed), t('in-use', IN_USE.noFile), t('in-use', IN_USE.unsure),
+                t('failed', 'R'), t('relogin', 'x'), t('busy', 'x'), t('unreadable', 'meta.json'), t('unreadable', BAD_NAME), t('unreadable', BAD_NAME, true),
                 t('unconfirmed', 'timeout', true), t('valid', '', false, { stale: true }), t('relogin', LIVE_GONE.relogin, true),
                 gone('relogin', '', false), gone('usable', '', true), gone('unreadable', 'meta.json', false), gone('failed', 'R', true), gone('failed', 'R', false),
                 gone('stale', '', false, { stale: true }), gone('failed', 'R', false, { stale: true }), gone('relogin', '', false, { stale: true }),
@@ -179,10 +181,13 @@ describe('unit-cliKeep', function() {
                 'Claude Code 正在使用此帳號, 不換新',
                 '使用中之憑證與全域設定尚不屬同一帳號(登入或切換進行中), 不換新',
                 '全域設定記為此帳號而找不到其憑證檔, 不換新',
+                '認不出使用中之登入屬於哪個帳號, 可能即此帳號, 不換新',
                 '換新未成(R), 下次再試',
                 '須重新登入: 請使用者執行 node claudeLogin.mjs a@x.com(會開瀏覽器)',
                 '槽位正由另一行程使用, 本次略過',
                 '讀不到 meta.json, 本次略過: 請使用者執行 node claudeLogin.mjs a@x.com 重新登入(會開瀏覽器)',
+                badName,
+                `使用中, ${badName}`,
                 '使用中, 未能確認這次登入屬於哪個帳號(timeout), 下次再試',
                 'access token 尚未到期, 不需換新; 可能過期, 到期後自動試換',
                 '使用中, 須重新登入: 請使用者於 Claude Code 執行 /login',

@@ -2,7 +2,7 @@ import time2msTZ from 'wsemi/src/time2msTZ.mjs'
 import WManageAi from './WManageAi.mjs'
 import { isEmail } from './claudeStore.mjs'
 import { localZone } from './claudeCredit.mjs'
-import { EXIT, parseFlags, toNum, fmtMinute, creditText } from './cliCommon.mjs'
+import { EXIT, parseFlags, maskCtl, toNum, fmtMinute, creditText } from './cliCommon.mjs'
 
 
 let { getClaudePaths, setClaudeCredit, addClaudeCreditUsage, listClaudeCredits, removeClaudeCredit } = WManageAi
@@ -113,7 +113,7 @@ let ACTIONS = {
             ]
         }
         return [
-            ...rows.map((c) => `${c.email}  ${creditText(c)}  依 ${fmtMinute(c.seenAt)} 所見`),
+            ...rows.map((c) => `${maskCtl(c.email)}  ${creditText(c)}  依 ${fmtMinute(c.seenAt)} 所見`),
             '(推算 = 所見之餘額 - 其後記下之花費, 為上限; 確切數字見各帳號之 Console Billing 頁)',
         ]
     },

@@ -7,8 +7,10 @@ import fsReadJson from 'wsemi/src/fsReadJson.mjs'
 import fsWriteTextAtomic from 'wsemi/src/fsWriteTextAtomic.mjs'
 import fsDeleteFileSafe from 'wsemi/src/fsDeleteFileSafe.mjs'
 import fsAppendLine from 'wsemi/src/fsAppendLine.mjs'
+import isFileName from 'wsemi/src/isFileName.mjs'
 import genErr from 'wsemi/src/genErr.mjs'
 import { isLockBusyCode } from './dirLock.mjs'
+import { maskCtl } from './cliCommon.mjs'
 
 
 /**
@@ -54,6 +56,17 @@ async function readJsonFile(fp, opt = {}) {
 
 //parseText, 內容不合之錯誤訊息; line為列號(逐列為JSON之檔), 沒有者不附
 let parseText = (fp, line) => `can not parse ${path.basename(fp)}${Number.isInteger(line) ? ` (line ${line})` : ''}`
+
+
+//toJson, 檔案原文轉JSON, 先去除單一檔首BOM(同readJsonFile); 不是合法JSON者為null, 其錯誤不外拋(JSON.parse之訊息帶原文片段)
+function toJson(text) {
+    try {
+        return JSON.parse(text.replace(/^\u{FEFF}/u, ''))
+    }
+    catch (err) {
+        return null
+    }
+}
 
 
 /**
@@ -207,10 +220,24 @@ function normEmail(email, name = 'email') {
 }
 
 
-//isEmail, 可當槽位名之email: 非空字串, 去頭尾空白後為單一@且不含空白與不能當資料夾名之字元
-function isEmail(v) {
+//isMailShape, email之形狀: 非空字串, 去頭尾空白後為單一@且不含空白與不能當資料夾名之字元(1.0.27以前之isEmail只看此)
+function isMailShape(v) {
     return isestr(v) && /^[^\s@\\/:*?"<>|\0]+@[^\s@\\/:*?"<>|\0]+$/.test(v.trim())
 }
+
+
+//isEmail, 可當槽位名之email: 合上述形狀, 去頭尾空白後另不含控制字元與格式字元(零寬、雙向控制等, 顯示時看不出或顛倒次序), 且可作Windows之資料夾名(結尾不為點, 不為保留裝置名; 不分平台, 因槽位根可能搬到他機)
+function isEmail(v) {
+    return isMailShape(v) && !/[\p{Cc}\p{Cf}]/u.test(v.trim()) && isFileName(v.trim(), { platform: 'win32', win32Strict: true })
+}
+
+
+//isRefusedName, 是否為合email之形狀而不合現行規則者(1.0.27以前可作帳號名稱): 既有之槽位夾名、使用中帳號之email
+let isRefusedName = (v) => isMailShape(v) && !isEmail(v)
+
+
+//isPastName, 既有檔案所記之帳號名稱(已正規化者): 只看形狀, 使1.0.27以前所記而不合現行規則者不致連累同檔之其他帳號
+let isPastName = (v) => isMailShape(v) && v.trim().toLowerCase() === v
 
 
 //hasProfile, 帳號資訊(oauthAccount)是否可用: 為物件且有可當槽位名之email; 槽位、全域設定與登入所得者之唯一判定
@@ -255,10 +282,13 @@ async function readSlot(slotDir) {
     let c = await readSlotFile(slotDir, '.credentials.json')
     let g = await readSlotFile(slotDir, '.claude.json')
     let m = await readSlotFile(slotDir, 'meta.json')
+    let name = path.basename(slotDir)
     if (!c || !g || !hasProfile(g.json.oauthAccount)) {
+        if (c && !isEmail(name) && isMailShape(g?.json.oauthAccount?.emailAddress)) {
+            throw badNameErr(name) //夾名不是email者, 其名稱取自帳號資訊
+        }
         return null
     }
-    let name = path.basename(slotDir)
     return {
         email: normEmail(isEmail(name) ? name : g.json.oauthAccount.emailAddress),
         credText: c.text,
@@ -284,8 +314,26 @@ async function readPartial(dir) {
 }
 
 
-//loadSlot, 讀取槽位, 含內容不完整者(見readPartial): 沒有該槽位夾者為null, 讀不到或有憑證而沒有可用之帳號資訊者拋錯(帶file); 沒有憑證檔者其cred為null, 全空者見isBlank
-let loadSlot = async (dir) => await readSlot(dir) ?? await readPartial(dir)
+//BAD_NAME, 名稱不合現行規則之槽位其錯誤之file(不是檔名; 命令列依此分辨文字)
+let BAD_NAME = 'folder name'
+
+
+//badNameErr, 名稱合email之形狀而不合現行規則(見isEmail)之槽位(1.0.27以前所建, 或他方所建)之錯誤: 不可使用, 惟清單仍須列出, 不得當成沒有槽位
+let badNameErr = (name) => Object.assign(new Error(`slot ${maskCtl(name)}: its name can not be used as an account name`), { file: BAD_NAME })
+
+
+//isBadName, 槽位(claudeSlots之scanSlots之元素)之名稱是否不合現行規則: 不寫入亦不作任何帳號之槽位, 其帳號之email已合規則者另建槽位
+let isBadName = (slot) => slot.err?.file === BAD_NAME
+
+
+//loadSlot, 讀取槽位, 含內容不完整者(見readPartial): 沒有該槽位夾者為null, 讀不到、有憑證而沒有可用之帳號資訊或名稱不合規則(見badNameErr)者拋錯(帶file); 沒有憑證檔者其cred為null, 全空者見isBlank
+async function loadSlot(dir) {
+    let name = path.basename(dir)
+    if (isRefusedName(name)) {
+        throw badNameErr(name)
+    }
+    return await readSlot(dir) ?? await readPartial(dir)
+}
 
 
 //isBlank, 槽位夾內既沒有憑證亦沒有可用之帳號資訊(空夾, 或只剩meta.json): 沒有可沿用之內容, 不論是否全域設定所記之帳號, 認定與存回使用中之登入、標記可能過期、及切換之目標皆視為沒有槽位; 清單仍列出(須重新登入), 不得無聲略過
@@ -312,11 +360,11 @@ function isOwnCred(slotDir, cred, oauthAccount) {
  * 原有之憑證不是所寫帳號者(見isOwnCred; 別的帳號、毀損、不知屬誰)先移走再寫, 否則中斷後即為一個帳號之憑證配另一個帳號之帳號資訊而仍可切換; 其備份為呼叫端之責.
  *
  * @param {String} slotDir 輸入槽位資料夾
- * @param {Object} slot 輸入{ credText, oauthAccount, source }
+ * @param {Object} slot 輸入{ credText, oauthAccount, source }; credText可有單一檔首BOM(讀檔端亦收), 照原文存; 不是合法JSON或沒有有效登入者以固定訊息拋錯(不帶內容), 不寫任何檔
  * @param {Function} [chkHeld=()=>{}] 輸入核對所需之鎖仍為自己持有之函數, 移走與每檔寫入之前各呼叫一次, 拋錯者其後各檔不寫
  */
 function writeSlot(slotDir, { credText, oauthAccount, source }, chkHeld = () => {}) {
-    let cred = JSON.parse(credText)
+    let cred = toJson(credText)
     if (!getCredInfo(cred).valid) {
         throw new Error('invalid credentials: claudeAiOauth.accessToken or refreshToken missing')
     }
@@ -394,6 +442,6 @@ function stringifyLike(text, json) {
 
 
 export {
-    readJsonFile, parseText, appendLine, writeTextAtomic, removeFile, getCredInfo, tokenOf, isExpired, needsLogin, loginGap, isSameLogin, isSlotNewer, compareCred, SAME_LOGIN_MS, NEWER_LOGIN_MS, normEmail, isEmail, hasProfile, isSameId, slotDirOf, SLOT_FILES, readSlotFile, readSlot,
-    loadSlot, isBlank, writeSlot, writeSlotProfile, writeSlotMeta, listSlotDirs, stringifyLike
+    readJsonFile, parseText, toJson, appendLine, writeTextAtomic, removeFile, getCredInfo, tokenOf, isExpired, needsLogin, loginGap, isSameLogin, isSlotNewer, compareCred, SAME_LOGIN_MS, NEWER_LOGIN_MS, normEmail, isMailShape, isEmail, isPastName, hasProfile, isSameId, slotDirOf, SLOT_FILES, readSlotFile, readSlot,
+    isRefusedName, BAD_NAME, isBadName, loadSlot, isBlank, isOwnCred, writeSlot, writeSlotProfile, writeSlotMeta, listSlotDirs, stringifyLike
 }

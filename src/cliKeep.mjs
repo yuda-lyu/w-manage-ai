@@ -2,7 +2,8 @@ import WManageAi from './WManageAi.mjs'
 import { keepOnce, startKeep, IN_USE, RENEWED, NOT_OWNER, KEEP_EVERY_MS } from './claudeKeep.mjs'
 import { NO_COPY } from './claudeAccounts.mjs'
 import { getWatch, stopWatch, KEEP_WATCH_NAME, STOP_WAIT_MS } from './claudeWatch.mjs'
-import { EXIT, makeEmit, parseFlags, toInt, watcherLines, stopWaitText, stopWatchText, signedOutText, onStopSignals } from './cliCommon.mjs'
+import { isRefusedName, BAD_NAME } from './claudeStore.mjs'
+import { EXIT, makeEmit, parseFlags, maskCtl, BAD_NAME_REMEDY, toInt, watcherLines, stopWaitText, stopWatchText, signedOutText, onStopSignals } from './cliCommon.mjs'
 
 
 let { getClaudePaths, getWatchClaude } = WManageAi
@@ -41,11 +42,15 @@ let inUseText = {
     [IN_USE.live]: 'Claude Code 正在使用此帳號, 不換新',
     [IN_USE.mixed]: '使用中之憑證與全域設定尚不屬同一帳號(登入或切換進行中), 不換新',
     [IN_USE.noFile]: '全域設定記為此帳號而找不到其憑證檔, 不換新',
+    [IN_USE.unsure]: '認不出使用中之登入屬於哪個帳號, 可能即此帳號, 不換新',
 }
 
 
 //blockedText, 切換到該帳號(a)必遭拒絕之原因, 可切換者為''
 function blockedText(a) {
+    if (isRefusedName(a.email)) {
+        return '此帳號之 email 不可作帳號名稱'
+    }
     if (a.noSlot) {
         return '此帳號沒有槽位'
     }
@@ -71,7 +76,7 @@ function notOwnerText(a) {
             : '請執行 node claudeLogin.mjs 收錄該帳號, 或執行 node claudeSwitch.mjs <email> 切換到此帳號以外之帳號(會先備份)'}`,
     }[a.state]
     let use = a.state === 'no-slot' ? [] : [`要使用此帳號請執行 node claudeSwitch.mjs ${a.email}`]
-    let first = [`${why}, 切換過去之前請先執行 node claudeLogin.mjs ${a.email} ${a.noSlot ? '' : '重新'}登入(會開瀏覽器)`]
+    let first = [isRefusedName(a.email) ? `${why}, 不可切換過去` : `${why}, 切換過去之前請先執行 node claudeLogin.mjs ${a.email} ${a.noSlot ? '' : '重新'}登入(會開瀏覽器)`]
     return ['使用中之登入屬於另一帳號, ' + done, ...(why === '' ? use : first)].join('; ')
 }
 
@@ -91,7 +96,7 @@ let STATE_TEXT = {
     'failed': (a) => (a.active ? `存回未成(${a.reason})` : `換新未成(${a.reason}), 下次再試`),
     'relogin': (a) => `須重新登入: 請使用者${a.active ? '於 Claude Code 執行 /login' : `執行 node claudeLogin.mjs ${a.email}(會開瀏覽器)`}`,
     'busy': () => '槽位正由另一行程使用, 本次略過',
-    'unreadable': (a) => `讀不到 ${a.reason}, 本次略過: 請使用者執行 node claudeLogin.mjs ${a.email} 重新登入(會開瀏覽器)`,
+    'unreadable': (a) => (a.reason === BAD_NAME ? BAD_NAME_REMEDY : `讀不到 ${a.reason}, 本次略過: 請使用者執行 node claudeLogin.mjs ${a.email} 重新登入(會開瀏覽器)`),
 }
 let STATE_EXIT = {
     'current': EXIT.ok,
@@ -114,7 +119,7 @@ let STATE_EXIT = {
 //accountText, 一個帳號之結果; 使用中者之處置與其餘者不同, 其登入已被清空者(帶slot)之說法同claudeList
 function accountText(a) {
     if (a.state === 'relogin' && a.slot) {
-        return signedOutText(a.email, { ...a.slot, stale: a.stale === true })
+        return signedOutText(a.email, { ...a.slot, ...(a.slot.reason === BAD_NAME ? { state: 'bad-name' } : {}), stale: a.stale === true })
     }
     if (a.reason === NOT_OWNER) {
         return `使用中, ${notOwnerText(a)}`
@@ -123,7 +128,7 @@ function accountText(a) {
 }
 
 
-let accountLine = (a) => `${a.active ? '*' : ' '} ${a.email || '(全域設定沒有帳號)'}  ${accountText(a)}`
+let accountLine = (a) => `${a.active ? '*' : ' '} ${maskCtl(a.email) || '(全域設定沒有帳號)'}  ${accountText(a)}`
 
 
 //troubleText, 整輪未執行者之說明, 已執行者為''

@@ -377,12 +377,13 @@ describe('unit-claudeSlots', function() {
     it('守門: 帳號之名稱只由accountOf一處推得, 其他原始碼取帳號資訊之email者只限下列用途', function() {
         //USES, 各檔取帳號資訊之email之處數(不計註解): 皆不是帳號之名稱. 新增一處者先確認應否改由accountOf取得
         let USES = {
-            'claudeAccounts.mjs': 3, //額度以現在之email查詢(listClaude、readActive), 切換後之使用中帳號紀錄
+            'claudeAccounts.mjs': 4, //額度以現在之email查詢(listClaude、readActive), 切換後之使用中帳號紀錄, 登入後不能當帳號名稱者之訊息
             'claudeActive.mjs': 2, //使用中帳號紀錄(記全域設定之email)之寫入與還原
             'claudeLiveOwner.mjs': 1, //服務端所答之email是否即全域設定所記者
-            'claudeOwner.mjs': 3, //全域設定有沒有帳號資訊, 切換標記之from(只供比對全域設定其後是否改過)
+            'claudeOwner.mjs': 4, //全域設定有沒有帳號資訊, 所記者是否合email之形狀, 切換標記之from(只供比對全域設定其後是否改過)
             'claudeSlots.mjs': 5, //profileEmail之定義, mailOf, isProfileOf, accountOf, targetOf
-            'claudeStore.mjs': 5, //可否當槽位名(hasProfile與訊息), 夾名不是email之槽位, isOwnCred, meta.json
+            'claudeSlotsLock.mjs': 1, //未完成換新之紀錄之形狀
+            'claudeStore.mjs': 6, //可否當槽位名(hasProfile與訊息), 夾名不是email之槽位(其名稱與不合規則者), isOwnCred, meta.json
             'cliSwitch.mjs': 1, //全域設定有沒有帳號資訊
         }
         let dir = fileURLToPath(new URL('../src/', import.meta.url))

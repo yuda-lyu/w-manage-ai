@@ -1,6 +1,6 @@
 import path from 'path'
 import chkPath from 'wsemi/src/chkPath.mjs'
-import { EVENT_EXIT, MINUTES, EventError, getEventPaths, isTarget, chkMinutes } from './eventCommon.mjs'
+import { EVENT_EXIT, MINUTES, EventError, getEventPaths, isTarget, targetRule, chkMinutes } from './eventCommon.mjs'
 import { appendLog, fmtTime, toNum, toInt } from './cliCommon.mjs'
 import { startEventHub, ensureEventHub } from './eventHub.mjs'
 import { eventSend } from './eventSend.mjs'
@@ -72,13 +72,13 @@ function readPortRoot(o, usePort = true) {
 }
 
 
-//readTarget, 取--target(必給, 須為合法對象名且不可為_all)
+//readTarget, 取--target(必給, 須為合法對象名且不可為_all; 見isTarget)
 function readTarget(o) {
     if (o['--target'] === undefined) {
         throw new Error('缺少 --target')
     }
     if (!isTarget(o['--target'])) {
-        throw new Error('--target 須為英數、底線、連字號組成之1至64字元(不可為_all)')
+        throw new Error(`--target ${targetRule()}`)
     }
     return o['--target']
 }
@@ -468,7 +468,7 @@ async function runAckCli(args, env = {}) {
                 throw new Error('--close-target 不可與 --target 或事件id並用')
             }
             if (!isTarget(o['--close-target'])) {
-                throw new Error('--close-target 須為英數、底線、連字號組成之1至64字元(不可為_all)')
+                throw new Error(`--close-target ${targetRule()}`)
             }
             cfg = { close: o['--close-target'], owner: readOwnerFlag(o), opt: readPortRoot(o, false) }
         }

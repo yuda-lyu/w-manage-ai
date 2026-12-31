@@ -8,7 +8,7 @@ import { syncBuiltinESMExports } from 'module'
 import * as accounts from '../src/claudeAccounts.mjs'
 import { resolveClaudeExe } from '../src/claudePaths.mjs'
 import { createFixture, cred, profile } from './tools/claudeFixture.mjs'
-import { createStubs } from './tools/faultFixture.mjs'
+import { createStubs, sysErr } from './tools/faultFixture.mjs'
 
 
 //登入(loginClaude): 登入子行程之環境變數不得帶入既有憑證, 名稱於Windows不分大小寫
@@ -146,6 +146,174 @@ describe('unit-loginClaude', function() {
             assert.deepStrictEqual([r.email, r.slotDir, r.warnings], [`${n}@x.com`, path.dirname(fp(n, 'x')), []])
             assert.deepStrictEqual([JSON.parse(fs.readFileSync(fp(n, '.credentials.json'), 'utf8')).claudeAiOauth.refreshToken, JSON.parse(fs.readFileSync(fp(n, '.claude.json'), 'utf8')).oauthAccount], ['fake-rt-n9', oauth])
             assert.deepStrictEqual([fs.readdirSync(fx.opt.slotsRoot).sort(), fs.readFileSync(fp('b', '.credentials.json'), 'utf8')], [slots, before])
+        }
+    })
+
+    //fakeLogin, 登入子行程之替身: files為其寫入暫存資料夾之各檔; code為離開碼, 'error'為以error事件回報起不來, 'throw'為spawn同步拋錯; onLogin於寫檔之後執行
+    let fakeLogin = ({ files = {}, code = 0, onLogin = () => {} } = {}) => {
+        stubs.stub(childProcess, 'spawn', (exe, args, opt) => {
+            for (let [name, text] of Object.entries(files)) {
+                fs.writeFileSync(path.join(opt.env.CLAUDE_CONFIG_DIR, name), text)
+            }
+            onLogin(opt.env.CLAUDE_CONFIG_DIR)
+            if (code === 'throw') {
+                throw sysErr('EACCES')
+            }
+            let cp = new EventEmitter()
+            setImmediate(() => (code === 'error' ? cp.emit('error', sysErr('ENOENT')) : cp.emit('exit', code)))
+            return cp
+        })
+        syncBuiltinESMExports()
+    }
+    let loginFiles = (n, o = {}) => ({ '.credentials.json': cred(n), '.claude.json': JSON.stringify({ oauthAccount: { ...profile(n), ...o } }) })
+    let login = (o = {}) => accounts.loginClaude({ ...fx.opt, claudeExe: 'fake-claude-not-existing', ...o })
+    let errOf = async (pm) => pm.then(() => null, (err) => err)
+    let stagings = () => fs.readdirSync(fx.opt.slotsRoot).filter((n) => n.startsWith('_login-'))
+    let backups = () => {
+        let dir = path.join(fx.opt.slotsRoot, '_backup')
+        return fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => n.startsWith('replaced-credentials.json.')).map((n) => fs.readFileSync(path.join(dir, n), 'utf8')) : []
+    }
+
+    for (let [name, code, message] of [
+        ['以非零結束', 3, 'claude auth login exited with code 3'],
+        ['起不來(error事件)', 'error', 'can not start claude (code ENOENT)'],
+        ['起不來(同步拋錯)', 'throw', 'can not start claude (code EACCES)'],
+    ]) {
+        it(`loginClaude: 登入子行程${name}: 暫存資料夾內沒有憑證檔者刪除該夾, 錯誤不帶staging; 已有憑證檔者保留並以staging回報`, async function() {
+            fakeLogin({ code, files: { '.claude.json': '{}' } })
+            let err = await errOf(login())
+            assert.strict.deepEqual([err?.message, 'staging' in err, stagings()], [message, false, []])
+            stubs.restore()
+
+            fakeLogin({ code, files: loginFiles('n') })
+            err = await errOf(login())
+            assert.strict.deepEqual([err?.message, stagings()], [message, [path.basename(err.staging)]])
+            assert.strict.equal(path.dirname(err.staging), path.resolve(fx.opt.slotsRoot))
+            assert.ok(fs.readFileSync(path.join(err.staging, '.credentials.json'), 'utf8') === cred('n'))
+        })
+    }
+
+    it('loginClaude: 登入子行程失敗而暫存資料夾刪不掉者, 以staging回報其位置', async function() {
+        let holder = null
+        let onLogin = (dir) => {
+            holder = path.join(dir, 'held')
+            stubs.stub(fs, 'rmSync', () => {
+                throw sysErr('EPERM')
+            })
+            fs.mkdirSync(holder)
+        }
+        fakeLogin({ code: 1, onLogin })
+        let err = await errOf(login())
+        stubs.restore()
+        assert.strict.deepEqual([err?.message, err.staging], ['claude auth login exited with code 1', path.dirname(holder)])
+        assert.strict.equal(fs.existsSync(holder), true)
+    })
+
+    it('loginClaude: 登入完成而暫存資料夾內之檔讀不出者, 錯誤帶staging, 訊息不含內容', async function() {
+        for (let name of ['.credentials.json', '.claude.json']) {
+            fakeLogin({ files: { ...loginFiles('n'), [name]: '{"SENTINEL' } })
+            let err = await errOf(login())
+            stubs.restore()
+            assert.strict.deepEqual([err?.message, fs.existsSync(path.join(err.staging, name))], [`can not parse ${name}`, true])
+            fs.rmSync(err.staging, { recursive: true })
+        }
+    })
+
+    it('loginClaude: 登入期間使用中之帳號被改動之警告, 以opt所指之設定資料夾為準; 其他位置之變動不警告', async function() {
+        let changed = 'the live account files changed during login'
+        fx.putLive('a')
+        fakeLogin({ files: loginFiles('n'), onLogin: () => fx.putLive('a9') })
+        let r = await login()
+        stubs.restore()
+        assert.strict.deepEqual([r.warnings.length, r.warnings[0]?.startsWith(changed)], [1, true])
+
+        //預設位置(假家目錄)之檔於登入期間才出現
+        let dirs = [path.join(testHome, '.claude'), path.join(testHome, '.claude.json')]
+        let onLogin = () => {
+            fs.mkdirSync(dirs[0], { recursive: true })
+            fs.writeFileSync(path.join(dirs[0], '.credentials.json'), cred('z'))
+            fs.writeFileSync(dirs[1], JSON.stringify({ oauthAccount: profile('z') }))
+        }
+        try {
+            fakeLogin({ files: loginFiles('n'), onLogin })
+            assert.strict.deepEqual((await login()).warnings, [])
+        }
+        finally {
+            dirs.forEach((d) => fs.rmSync(d, { recursive: true, force: true }))
+        }
+    })
+
+    it('loginClaude: 所存回之槽位原有者不是該帳號之憑證(屬另一帳號、毀損、帳號資訊不可用), 重寫之前先備份原文並警告; 同一帳號重新登入、原無憑證、已被清空者不備份', async function() {
+        let dir = path.join(fx.opt.slotsRoot, 'n@x.com')
+        let put = (credText, profileText) => {
+            fs.rmSync(fx.opt.slotsRoot, { recursive: true, force: true })
+            fs.mkdirSync(dir, { recursive: true })
+            for (let [name, text] of [['.credentials.json', credText], ['.claude.json', profileText]]) {
+                if (text !== null) {
+                    fs.writeFileSync(path.join(dir, name), text)
+                }
+            }
+        }
+        let prof = (n) => JSON.stringify({ oauthAccount: profile(n) })
+        let note = 'the slot of n@x.com held credentials that can not be told to be of this account, a copy of them was kept in the _backup folder of the slots root (replaced-credentials.json.<time>.bak)'
+        let run = async (credText, profileText) => {
+            put(credText, profileText)
+            fakeLogin({ files: loginFiles('n') })
+            let r = await login()
+            stubs.restore()
+            assert.strict.equal(r.email, 'n@x.com')
+            assert.ok(fs.readFileSync(path.join(dir, '.credentials.json'), 'utf8') === cred('n'))
+            return { warnings: r.warnings, backups: backups() }
+        }
+        for (let [name, credText, profileText] of [
+            ['憑證屬另一帳號', cred('b'), prof('n')],
+            ['憑證與帳號資訊皆屬另一帳號', cred('b'), JSON.stringify({ oauthAccount: { ...profile('b'), emailAddress: 'n@x.com' } })],
+            ['憑證毀損', '{"claudeAiOauth":', prof('n')],
+            ['憑證為null', 'null', prof('n')],
+            ['帳號資訊毀損', cred('n8'), 'null'],
+            ['沒有帳號資訊', cred('n8'), null],
+        ]) {
+            let r = await run(credText, profileText)
+            assert.strict.deepEqual([r.warnings, r.backups.length, r.backups[0] === credText], [[note], 1, true], name)
+        }
+        let same = (n) => cred(n, { accountUuid: 'uuid-n' })
+        for (let [name, credText, profileText] of [
+            ['同一帳號先前之登入', same('n8'), prof('n')],
+            ['沒有憑證檔', null, prof('n')],
+            ['已被清空而沒有權杖', JSON.stringify({ claudeAiOauth: { accessToken: '', refreshToken: '', expiresAt: 0 } }), prof('n')],
+            ['沒有登入之欄位', '{}', prof('n')],
+        ]) {
+            assert.strict.deepEqual(await run(credText, profileText), { warnings: [], backups: [] }, name)
+        }
+    })
+
+    it('loginClaude: 覆寫前之備份寫不進去者不重寫槽位, 該次登入留在暫存資料夾', async function() {
+        fx.putSlot('n')
+        let fp = path.join(fx.opt.slotsRoot, 'n@x.com', '.credentials.json')
+        fs.writeFileSync(fp, cred('b'))
+        fs.writeFileSync(path.join(fx.opt.slotsRoot, '_backup'), 'not a folder')
+        fakeLogin({ files: loginFiles('n') })
+        let err = await errOf(login())
+        assert.ok(err !== null && fs.readFileSync(fp, 'utf8') === cred('b'))
+        assert.ok(fs.readFileSync(path.join(err.staging, '.credentials.json'), 'utf8') === cred('n'))
+    })
+
+    it('loginClaude: 憑證檔帶檔首BOM者照原文存入槽位', async function() {
+        let text = `\u{FEFF}${cred('n')}`
+        fakeLogin({ files: { ...loginFiles('n'), '.credentials.json': text } })
+        let r = await login()
+        assert.strict.deepEqual([r.email, r.warnings], ['n@x.com', []])
+        assert.ok(fs.readFileSync(path.join(r.slotDir, '.credentials.json'), 'utf8') === text)
+        assert.strict.deepEqual((await accounts.listClaude(fx.opt)).map((x) => [x.email, x.switchable]), [['n@x.com', true]])
+    })
+
+    it('loginClaude: 帳號之email不能當帳號名稱者, 以說明此事之固定訊息拒絕並帶staging, 不寫槽位', async function() {
+        for (let v of ['nul.a@x.com', 'a\u{200B}@x.com', 'a@x.com.']) {
+            fakeLogin({ files: loginFiles('n', { emailAddress: v }) })
+            let err = await errOf(login())
+            stubs.restore()
+            assert.strict.deepEqual([err?.message, fs.readdirSync(fx.opt.slotsRoot)], ['login finished but the email of this account can not be used as an account name', [path.basename(err.staging)]])
+            fs.rmSync(err.staging, { recursive: true })
         }
     })
 

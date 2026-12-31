@@ -4,8 +4,8 @@ import isobj from 'wsemi/src/isobj.mjs'
 import genErr from 'wsemi/src/genErr.mjs'
 import str2sha from 'wsemi/src/str2sha.mjs'
 import fsDeleteFileSafe from 'wsemi/src/fsDeleteFileSafe.mjs'
-import { readJsonFile, writeTextAtomic, getCredInfo, tokenOf, isEmail, hasProfile, normEmail } from './claudeStore.mjs'
-import { nameOf, profileEmail, credOf, slotUuid, accountOf } from './claudeSlots.mjs'
+import { readJsonFile, writeTextAtomic, getCredInfo, tokenOf, isEmail, isMailShape, normEmail, isBadName } from './claudeStore.mjs'
+import { nameOf, profileEmail, credOf, slotUuid, isProfileOf, accountOf } from './claudeSlots.mjs'
 import { recordKey, readRecord, stampOf, isRenewed } from './claudeActive.mjs'
 
 
@@ -137,7 +137,7 @@ async function removeMarker(p, text, back = '') {
  * 標記讀不到者(不明)只採1與2; 憑證與所認定帳號之accountUuid皆已知而不同者不採.
  *
  * @param {Object} o 輸入{ live, slots, marker }, live為readLive之結果(cred不可為null), slots為scanSlots之結果(讀不到者一併給予時, 其憑證檔可讀者照比, 所得之slot可能帶err), marker為readMarker之結果
- * @returns {Object} 回傳{ by, email, slot }, by為'uuid'、'text'、'marker'或'email', email為帳號之名稱(有槽位者為槽位夾名), slot為所屬槽位(尚無槽位, 或該email之槽位屬accountUuid不同之帳號者為null); 認不出者回傳null
+ * @returns {Object} 回傳{ by, email, slot }, by為'uuid'、'text'、'marker'或'email', email為帳號之名稱(有槽位者為槽位夾名), slot為所屬槽位(尚無槽位, 該email之槽位屬accountUuid不同之帳號, 或只有名稱不合規則之槽位〔isBadName〕者為null); 認不出者回傳null
  */
 function findOwner({ live, slots, marker }) {
     let uuid = getCredInfo(live.cred.json).accountUuid
@@ -146,14 +146,17 @@ function findOwner({ live, slots, marker }) {
 
     //named, 全域設定所記之帳號, 尚無槽位者slot為null; ofProfile, 以它認定者
     let named = accountOf(live, slots)
-    let ofProfile = (by) => (hasProfile(live.oauthAccount) && fits(live.oauthAccount.accountUuid) ? { by, ...named } : null)
+    //其email不合現行規則者亦認得(只看形狀): 不可為其建立槽位(見claudeAccounts之settleLive), 但仍須能備份其登入而切換到其他帳號
+    let ofProfile = (by) => (isMailShape(live.oauthAccount?.emailAddress) && fits(live.oauthAccount.accountUuid) ? { by, ...named } : null)
 
     let cut = marker.state === 'pending' && marker.wrote //目標憑證確已寫入
     let token = tokenOf(live.cred.json)
-    let twins = slots.filter((s) => tokenOf(credOf(s)) === token)
+    let hasToken = (s) => tokenOf(credOf(s)) === token
+    let usable = slots.filter((s) => !isBadName(s))
+    let twins = usable.filter(hasToken)
     let same = twins.find((s) => cut && nameOf(s) === marker.to) ?? twins.find((s) => s === named.slot) ?? twins[0]
     if (uuid !== '') {
-        let own = slots.filter((s) => slotUuid(s) === uuid)
+        let own = usable.filter((s) => slotUuid(s) === uuid)
         if (own.length > 0) {
             return ofSlot('uuid', [named.slot, same].find((s) => own.includes(s)) ?? own[0])
         }
@@ -164,11 +167,16 @@ function findOwner({ live, slots, marker }) {
     if (same) {
         return ofSlot('text', same)
     }
+    //held, 只有名稱不合規則之槽位存有此權杖: 所屬已確定, 惟該夾不作其槽位(slot為null). 全域設定所記者即該帳號(email其後改過)者名稱依全域設定
+    let held = slots.find((s) => isBadName(s) && hasToken(s))
+    if (held !== undefined) {
+        return isProfileOf(live.oauthAccount, held) ? { by: 'text', ...named } : { by: 'text', email: held.email, slot: null }
+    }
     if (marker.state === 'bad') {
         return null
     }
     if (cut) {
-        return ofSlot('marker', slots.find((s) => nameOf(s) === marker.to && fits(slotUuid(s))))
+        return ofSlot('marker', usable.find((s) => nameOf(s) === marker.to && fits(slotUuid(s))))
     }
     return ofProfile('email')
 }

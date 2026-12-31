@@ -18,7 +18,7 @@ import { sysErr, createStubs, holdFile } from './tools/faultFixture.mjs'
 //事件類讀寫本機檔之失敗處置(R15): 「不存在」「毀損」「讀不到」分辨, 讀不到者不得當成不存在或空、不得覆寫; 對象鎖之心跳容許一時讀不到; 原子寫入於占用時重試
 //common以命名空間匯入: 本輪新增之函數於改前之src不存在時, 只使用到它之案轉紅
 
-let { getEventPaths, writeFileAtomic, ensureEventToken } = common
+let { getEventPaths, writeFileAtomic, prepareEventToken } = common
 
 let fx = null
 let paths = null
@@ -618,10 +618,12 @@ describe('unit-eventIo', function() {
 
     describe('中樞憑證', () => {
         it('憑證檔讀不到者: 建立端以HUB_START失敗而不覆寫; 發布端以HUB_UNREACHABLE失敗並寫明讀不到(非尚未啟動過)', async () => {
-            let t = ensureEventToken(paths)
+            fs.mkdirSync(paths.root, { recursive: true })
+            let t = prepareEventToken(paths)
+            t.save()
             let text = read(paths.tokenFile)
             failRead(paths.tokenFile, 'EBUSY')
-            assert.throws(() => ensureEventToken(paths), (err) => {
+            assert.throws(() => prepareEventToken(paths), (err) => {
                 assert.strictEqual(err.code, 'HUB_START')
                 assert.strictEqual(err.message, '中樞憑證讀不到(code EBUSY), 不覆寫既有憑證, 中樞未啟動')
                 return true
@@ -629,7 +631,7 @@ describe('unit-eventIo', function() {
             await assert.rejects(eventSend({ target: 'alpha', type: 't', content: 'x' }, { eventRoot: fx.eventRoot, port: await getFreePort() }), (err) => err.code === 'HUB_UNREACHABLE' && err.message.endsWith('(中樞憑證檔讀不到, code EBUSY)'))
             stubs.restore()
             assert.strictEqual(read(paths.tokenFile), text)
-            assert.strictEqual(ensureEventToken(paths), t)
+            assert.strictEqual(prepareEventToken(paths).token, t.token)
             assert.deepStrictEqual(fs.readdirSync(paths.root), ['token'])
             fs.rmSync(paths.tokenFile)
             await assert.rejects(eventSend({ target: 'alpha', type: 't', content: 'x' }, { eventRoot: fx.eventRoot, port: await getFreePort() }), (err) => err.code === 'HUB_UNREACHABLE' && err.message.endsWith('(此事件根目錄尚未啟動過中樞)'))

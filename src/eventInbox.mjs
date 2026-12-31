@@ -242,6 +242,8 @@ function cleanDone(paths, { now = Date.now(), keepMs = DONE_KEEP_MS } = {}) {
  * 持有期間每次更新前先讀鎖檔: 屬他人或已不存在者立即判定被接手; 讀不到或毀損者先當成一時占用, 連續達staleMs之一半仍未能確認並更新才判定
  * (他方須待鎖檔逾staleMs未更新才能接手, 故以其半為限, 早於他方接手而判定)
  *
+ * 更新間隔之實際值取heartbeatMs與staleMs三分之一之較小者(至少1毫秒): 間隔長於殘留判定者, 存活之持有者會被視為殘留而遭接手
+ *
  * @param {Object} paths 輸入getEventPaths之結果
  * @param {String} target 輸入對象名
  * @param {Object} [opt={}] 輸入{ role, staleMs=30000, heartbeatMs=5000, onHandover }; onHandover為他接收端要求交接時(心跳發現交接請求指向本持有者且請求行程存活)呼叫一次之函數
@@ -366,7 +368,7 @@ function acquireTargetLock(paths, target, { role = 'wait', staleMs = 30000, hear
                 onHandover()
             }
         }
-    }, heartbeatMs)
+    }, Math.max(1, Math.min(heartbeatMs, Math.floor(staleMs / 3))))
     if (timer.unref) {
         timer.unref()
     }

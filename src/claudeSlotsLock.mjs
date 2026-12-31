@@ -7,7 +7,7 @@ import fsReadText from 'wsemi/src/fsReadText.mjs'
 import fsDeleteFolder from 'wsemi/src/fsDeleteFolder.mjs'
 import fsDeleteFileSafe from 'wsemi/src/fsDeleteFileSafe.mjs'
 import { acquireDirLock, withDirLocks, lockNotes } from './dirLock.mjs'
-import { writeTextAtomic, hasProfile, writeSlotProfile, listSlotDirs, SLOT_FILES } from './claudeStore.mjs'
+import { toJson, writeTextAtomic, isMailShape, writeSlotProfile, listSlotDirs, SLOT_FILES } from './claudeStore.mjs'
 import { safeEmail } from './claudeSwitchLog.mjs'
 
 
@@ -84,17 +84,8 @@ function removeRenewing(slotsRoot, slotDir) {
 }
 
 
-let isRenewing = (o) => isobj(o) && hasProfile(o.oauthAccount) && Array.isArray(o.names) && o.names.every((n) => typeof n === 'string')
-
-
-let toJson = (text) => {
-    try {
-        return JSON.parse(text)
-    }
-    catch (err) {
-        return null
-    }
-}
+//isRenewing, 未完成換新之紀錄之內容是否可用; email只看形狀: 不合現行規則者(1.0.27以前留下)亦須復原, 刪除即失去其帳號資訊
+let isRenewing = (o) => isobj(o) && isMailShape(o.oauthAccount?.emailAddress) && Array.isArray(o.names) && o.names.every((n) => typeof n === 'string')
 
 
 //restoreProfile, 槽位之.claude.json復原為只含該帳號之資訊; 回傳警告陣列

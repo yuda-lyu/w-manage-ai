@@ -714,6 +714,8 @@ describe('unit-switchLog', function() {
             assert.strict.equal(safeEmail(undefined), '(無)')
             assert.strict.equal(safeEmail('a b@x.com'), '?')
             assert.strict.equal(safeEmail('a@x.com\nfake line'), '?')
+            assert.strict.equal(safeEmail(' Con.A@x.com '), 'con.a@x.com') //不可作帳號名稱者照印, 使訊息看得出是哪個帳號
+            assert.strict.equal(safeEmail('a\u{202E}b\u{1B}@x.com'), 'a?b @x.com') //其不可見之字元遮蔽
         })
 
         it('errBrief: class and code only; the message is added only for the lock errors of this package', function() {

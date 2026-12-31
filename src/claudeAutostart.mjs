@@ -5,6 +5,7 @@ import iseint from 'wsemi/src/iseint.mjs'
 import chkPath from 'wsemi/src/chkPath.mjs'
 import execProcess from 'wsemi/src/execProcess.mjs'
 import WDataCsv from 'w-data-csv/src/WDataCsv.mjs'
+import { toDecimal } from './cliCommon.mjs'
 
 
 //開機自動監看(R10): 以Windows工作排程器常駐執行claudeRotate.mjs --interval; 本檔為可測之純函數(XML產製、SID與schtasks輸出之解析)與取SID之執行包裝, 不註冊、不刪除任何排程工作
@@ -50,7 +51,7 @@ function buildWatchTaskXml(o) {
     if (!iseint(o.intervalMin, { min: 1, max: 1440 })) {
         throw new Error('invalid intervalMin: must be an integer from 1 to 1440')
     }
-    let args = `"${o.scriptPath}" --interval ${Number(o.intervalMin)} --threshold ${Number(o.threshold)} --log "${o.logPath}"`
+    let args = `"${o.scriptPath}" --interval ${Number(o.intervalMin)} --threshold ${toDecimal(o.threshold)} --log "${o.logPath}"`
     let lines = [
         '<?xml version="1.0" encoding="UTF-16"?>',
         '<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',

@@ -1,7 +1,7 @@
 import path from 'path'
 import isestr from 'wsemi/src/isestr.mjs'
 import fsReadJson from 'wsemi/src/fsReadJson.mjs'
-import { getCredInfo, tokenOf, loginGap, hasProfile, isSameId, listSlotDirs, loadSlot, isBlank } from './claudeStore.mjs'
+import { getCredInfo, tokenOf, loginGap, hasProfile, isSameId, listSlotDirs, loadSlot, isBlank, isBadName } from './claudeStore.mjs'
 
 
 //全部槽位之讀取, 與「帳號資訊屬於哪個帳號、該帳號叫什麼名稱」之判定(R19); 收錄、維持、切換、列表、輪換、登入與外部切換偵測共用
@@ -69,7 +69,7 @@ function isProfileOf(oauthAccount, slot) {
  *
  * @param {Object} live 輸入{ cred, oauthAccount }, 即readLive之結果; cred為使用中之憑證{ json }(供上述比較, 不屬使用中者不給), oauthAccount為帳號資訊(沒有者為null)
  * @param {Array} slots 輸入scanSlots之結果
- * @returns {Object} 回傳{ email, slot }, 沒有帳號資訊者email為''; slot為該帳號之槽位(可能帶err), 沒有者(含夾內全空, 及夾名為該email而屬accountUuid不同之帳號者)為null
+ * @returns {Object} 回傳{ email, slot }, 沒有帳號資訊者email為''; slot為該帳號之槽位(可能帶err), 沒有者(含夾內全空, 名稱不合規則〔isBadName〕, 及夾名為該email而屬accountUuid不同之帳號者)為null
  */
 function accountOf({ cred = null, oauthAccount }, slots) {
     let info = getCredInfo(cred?.json)
@@ -84,7 +84,7 @@ function accountOf({ cred = null, oauthAccount }, slots) {
         return [isSame, isKept, isToken, isLogin, mailOf(s) === email, nameOf(s) === email].reduce((n, b) => n * 2 + (b ? 1 : 0), 0)
     }
     let fits = (s) => uuid !== '' || info.accountUuid === '' || ['', info.accountUuid].includes(slotUuid(s)) //帳號資訊沒有識別而憑證帶有者
-    let own = slots.filter((s) => !isBlank(s) && isProfileOf(oauthAccount, s) && fits(s)).map((s) => ({ s, n: rank(s) })).sort((a, b) => b.n - a.n)
+    let own = slots.filter((s) => !isBlank(s) && !isBadName(s) && isProfileOf(oauthAccount, s) && fits(s)).map((s) => ({ s, n: rank(s) })).sort((a, b) => b.n - a.n)
     let slot = own.length === 0 ? null : own[0].s
     return { email: slot === null ? email : slot.email, slot }
 }
@@ -92,7 +92,7 @@ function accountOf({ cred = null, oauthAccount }, slots) {
 
 //slotOfMail, 服務端所答之email(該帳號現在者)屬哪個槽位: 只看槽位所記之email, 夾名相同而所記已是另一email者不算; uuid為憑證之accountUuid, 已知者不取不同者; 記有該email者不屬同一帳號而分不出者, 與沒有者同為null
 function slotOfMail(email, slots, uuid = '') {
-    let own = slots.filter((s) => !isBlank(s) && mailOf(s) === email && (uuid === '' || ['', uuid].includes(slotUuid(s))))
+    let own = slots.filter((s) => !isBlank(s) && !isBadName(s) && mailOf(s) === email && (uuid === '' || ['', uuid].includes(slotUuid(s))))
     return own.every((s) => slotUuid(s) === slotUuid(own[0])) ? (own.find((s) => nameOf(s) === email) ?? own[0] ?? null) : null
 }
 

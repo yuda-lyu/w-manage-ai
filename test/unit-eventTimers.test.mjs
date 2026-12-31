@@ -4,7 +4,7 @@ import path from 'path'
 import assert from 'assert'
 import isPidAlive from 'wsemi/src/isPidAlive.mjs'
 import WPubsubClient from 'w-pubsub/src/WPubsubClient.mjs'
-import { getEventPaths, readEventToken, ensureEventToken, HOST, TOPIC_TIMER } from '../src/eventCommon.mjs'
+import { getEventPaths, readEventToken, prepareEventToken, HOST, TOPIC_TIMER } from '../src/eventCommon.mjs'
 import { ensureEventHub } from '../src/eventHub.mjs'
 import { listKeptTimers } from '../src/eventTimers.mjs'
 import { probeHub } from '../src/eventClient.mjs'
@@ -263,6 +263,7 @@ describe('unit-eventTimers', function() {
 
     it('ensureEventHub: 所連到之中樞於啟動中放棄(排程檔讀不到)者為失敗, 不誤報為執行中; 可連而無hub.pid者仍為執行中', async () => {
         fs.writeFileSync(paths.timersFile, '{}')
+        prepareEventToken(paths).save() //先前啟動過之事件根目錄: 啟動中之中樞已可以既有憑證連上
         let port = await getFreePort()
         let release = await holdFile(paths.timersFile)
         let pm = errOf(start({ port }))
@@ -330,6 +331,31 @@ describe('unit-eventTimers', function() {
         await waitFor(() => hub.timerCount() === 1, 10000, '界線上之排程')
     })
 
+    it('排程筆數極多(20萬筆)時照常啟動並排定: 到期者發布, 其餘留存', async () => {
+        //於子行程起中樞: 筆數逾引數上限而拋錯者, 該行程連同中樞一併結束
+        let n = 200000
+        let script = path.join(fx.root, 'manyTimers.mjs')
+        fs.writeFileSync(script, [
+            `import fs from 'fs'`,
+            `import { startEventHub } from ${JSON.stringify(new URL('../src/eventHub.mjs', import.meta.url).href)}`,
+            `let mk = (id, dueAt) => ({ dueAt, event: { id, target: 'a', type: 't', source: '', time: '', content: 'x', meta: null } })`,
+            `let far = Date.now() + 3600000`,
+            `let o = {}`,
+            `for (let i = 0; i < ${n}; i++) { o['t' + i] = mk('t' + i, far + i) }`,
+            `o.due = mk('due', Date.now() - 1000)`,
+            `fs.writeFileSync(${JSON.stringify(paths.timersFile)}, JSON.stringify(o))`,
+            `let fired = null`,
+            `let done = new Promise((resolve) => { fired = resolve })`,
+            `let hub = await startEventHub({ port: ${await getFreePort()}, eventRoot: ${JSON.stringify(fx.eventRoot)}, log: (l) => l.startsWith('timer-fire') && fired(l) })`,
+            `let line = await done`,
+            `console.log(JSON.stringify([line, hub.timerCount()]))`,
+            `await hub.stop()`,
+            `process.exit(0)`,
+        ].join('\n'))
+        let r = await fx.cli(path.relative(path.join(fx.root, '..', '..', '..'), script), [], { timeoutMs: 90000 })
+        assert.deepStrictEqual([r.code, r.stdout.trim()], [0, JSON.stringify(['timer-fire: due -> a', n])], r.stderr.slice(0, 500))
+    })
+
     it('ensureEventHub: 等待逐次以固定間隔(就緒0.1秒、啟動0.25秒、行程結束後0.3秒), 不空轉; 未就緒者之再次探測至多2秒', async () => {
         //run, 執行一次並記下所設計時器之毫秒數與經過時間
         let run = async (o) => {
@@ -373,10 +399,12 @@ describe('unit-eventTimers', function() {
         fs.writeFileSync(script, [
             `import fs from 'fs'`,
             `import WPubsubServer from 'w-pubsub/src/WPubsubServer.mjs'`,
-            `import { getEventPaths, ensureEventToken } from ${JSON.stringify(new URL('../src/eventCommon.mjs', import.meta.url).href)}`,
+            `import { getEventPaths, prepareEventToken } from ${JSON.stringify(new URL('../src/eventCommon.mjs', import.meta.url).href)}`,
             `fs.writeFileSync(${JSON.stringify(fpPid)}, String(process.pid))`,
             `let paths = getEventPaths({ eventRoot: ${JSON.stringify(fx.eventRoot)} })`,
-            `new WPubsubServer({ port: ${port}, host: '127.0.0.1', storage: paths.dbDir, tokens: [ensureEventToken(paths)] })`,
+            `let tk = prepareEventToken(paths)`,
+            `tk.save()`,
+            `new WPubsubServer({ port: ${port}, host: '127.0.0.1', storage: paths.dbDir, tokens: [tk.token] })`,
             `setTimeout(() => process.exit(0), 20000)`,
         ].join('\n'))
         let r = null
@@ -393,7 +421,7 @@ describe('unit-eventTimers', function() {
     })
 
     it('ensureEventHub: 所起之行程已寫下hub.pid而仍不可連者不得回報started: 續等至逾時, 以固定訊息拒絕', async () => {
-        ensureEventToken(paths) //已有憑證: 每次皆實際連線探測
+        prepareEventToken(paths).save() //已有憑證: 每次皆實際連線探測
         let script = path.join(fx.root, 'deafHub.mjs')
         fs.writeFileSync(script, [
             `import fs from 'fs'`,

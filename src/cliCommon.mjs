@@ -101,10 +101,22 @@ function maskCtl(v) {
 }
 
 
+//BAD_NAME_REMEDY, 槽位夾之名稱不合現行規則(claudeStore之BAD_NAME)者之處置(claudeList與claudeKeep共用); 其內容不動, 清單照列
+let BAD_NAME_REMEDY = '其名稱不可作帳號名稱(含控制或格式字元、以點結尾, 或為 Windows 保留名), 不可切換亦不維持, 內容未動; 該帳號之 email 合規則者, 請使用者執行 node claudeLogin.mjs 重新登入另建槽位, 確認後再刪除此資料夾'
+
+
 //toNum, 十進位非負數字串(整數或小數)轉數字, 其餘(十六進位、科學記號、空白、正負號, 位數多到成為Infinity者)回傳NaN, 避免Number()對怪異字串靜默得出值
 function toNum(s) {
     let n = typeof s === 'string' && /^\d+(?:\.\d+)?$/.test(s) ? Number(s) : NaN
     return Number.isFinite(n) ? n : NaN
+}
+
+
+//toDecimal, 非負數轉十進位小數字串, 供寫入命令列之參數(命令列以toNum讀, 不收科學記號): 小於1e-6者String()得科學記號, 改寫為小數; 不低於1e21者亦得科學記號, 各參數之上限遠低於此, 不處理
+function toDecimal(v) {
+    let s = String(Number(v))
+    let m = /^(\d)(?:\.(\d+))?e-(\d+)$/.exec(s)
+    return m === null ? s : `0.${'0'.repeat(Number(m[3]) - 1)}${m[1]}${m[2] ?? ''}`
 }
 
 
@@ -131,12 +143,13 @@ function watcherLines(w) {
 let stopWaitText = (timeoutMs) => `監看者若正在換新, 處理完才停止, 最多約 ${Math.ceil(timeoutMs / 1000)} 秒`
 
 
-//signedOutText, 使用中之登入已被清空之帳號之處置(claudeList與claudeKeep共用); 其槽位之現況: state同keepClaude之slot.state, switchable為可切換過去, reason為讀不到之檔名或本次換新未成之原因, stale為標記可能過期(換新未成者與之並列)
+//signedOutText, 使用中之登入已被清空之帳號之處置(claudeList與claudeKeep共用); 其槽位之現況: state同keepClaude之slot.state, 因名稱不合規則而不可用者(claudeStore之BAD_NAME)由呼叫端給'bad-name', switchable為可切換過去, reason為讀不到之檔名或本次換新未成之原因, stale為標記可能過期(換新未成者與之並列)
 function signedOutText(email, { state, switchable, reason = '', stale = false }) {
     let slot = {
         'usable': [],
         'stale': ['其槽位可能過期, 到期後自動試換'],
         'unreadable': [`其槽位讀不到 ${reason}`],
+        'bad-name': ['其槽位之名稱不可作帳號名稱'],
         'relogin': ['其槽位亦須重新登入'],
         'failed': [...(stale ? ['其槽位可能過期, 到期後自動試換'] : []), `其槽位換新未成(${reason}), 下次再試`],
     }[state]
@@ -206,4 +219,4 @@ function singleHelp(n, slots = n) {
 }
 
 
-export { EXIT, LOG_MAX_BYTES, fmtTime, appendLog, makeEmit, parseFlags, maskCtl, toNum, toInt, watcherLines, stopWaitText, stopWatchText, signedOutText, fmtMinute, creditText, onStopSignals, singleHelp }
+export { EXIT, LOG_MAX_BYTES, fmtTime, appendLog, makeEmit, parseFlags, maskCtl, BAD_NAME_REMEDY, toNum, toDecimal, toInt, watcherLines, stopWaitText, stopWatchText, signedOutText, fmtMinute, creditText, onStopSignals, singleHelp }

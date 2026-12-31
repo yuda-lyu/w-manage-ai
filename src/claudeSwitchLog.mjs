@@ -7,7 +7,7 @@ import chkPath from 'wsemi/src/chkPath.mjs'
 import pmTimeout from 'wsemi/src/pmTimeout.mjs'
 import strTruncate from 'wsemi/src/strTruncate.mjs'
 import { resolveClaudeExe } from './claudePaths.mjs'
-import { isEmail } from './claudeStore.mjs'
+import { isMailShape } from './claudeStore.mjs'
 import { appendLog, fmtTime, maskCtl } from './cliCommon.mjs'
 
 
@@ -50,10 +50,10 @@ let TRIGGERS = { 'manual': '手動', 'rotate-once': '輪換(單次)', 'rotate-wa
 let isSwitchLogOpt = (v) => v === false || chkPath(v, 'switchLog') === ''
 
 
-//safeEmail, 可寫入日誌之帳號字樣: 合格email取小寫; 空值為'(無)'; 其餘為'?', 不讓槽位或全域設定內之任意字串進日誌
+//safeEmail, 可寫入日誌與訊息之帳號字樣: 合email之形狀者取小寫(含不可作帳號名稱者, 否則看不出是哪個帳號; 不可見之字元遮蔽); 空值為'(無)'; 其餘為'?', 不讓槽位或全域設定內之任意字串進日誌
 function safeEmail(v) {
-    if (isEmail(v)) {
-        return v.trim().toLowerCase()
+    if (isMailShape(v)) {
+        return maskCtl(v.trim().toLowerCase())
     }
     return v ? '?' : '(無)'
 }

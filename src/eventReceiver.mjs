@@ -3,7 +3,7 @@ import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 import { HOST, TARGET_ALL, TOPIC_PREFIX, getEventPaths, getEventPort, chkTarget, isEventShape } from './eventCommon.mjs'
 import { writeInbox } from './eventInbox.mjs'
-import { withTimeout, clearBounded, isConnRefused, isAuthRefused, hubDownError, needToken } from './eventClient.mjs'
+import { withTimeout, clearBounded, onAborted, isConnRefused, isAuthRefused, hubDownError, needToken } from './eventClient.mjs'
 
 
 /**
@@ -21,7 +21,8 @@ import { withTimeout, clearBounded, isConnRefused, isAuthRefused, hubDownError, 
  * @param {Number} [opt.timeReconnect=2000] 輸入斷線重連間隔毫秒數(含處理失敗後之重送等待)
  * @param {Function} [opt.onNew] 輸入事件在收件匣後之通知函數(ev) => void
  * @param {Function} [opt.log] 輸入記錄函數(line) => void
- * @returns {Promise} 回傳Promise, resolve為{ stop() }, reject為EventError
+ * @param {AbortSignal|null} [opt.signal=null] 輸入中止訊號(由呼叫端核對過): 連線期間中止者關閉連線後以其reason reject; 連上之後不再看
+ * @returns {Promise} 回傳Promise, resolve為{ stop() }, reject為EventError或中止之reason
  */
 async function openReceiver(target, opt = {}) {
     chkTarget(target)
@@ -77,6 +78,8 @@ async function openReceiver(target, opt = {}) {
         }
     })
 
+    let { signal = null } = opt
+    let offAborted = onAborted(signal, () => failNow(signal.reason))
     try {
         await Promise.race([
             withTimeout(wpc.subscribe([`${TOPIC_PREFIX}${target}`, `${TOPIC_PREFIX}${TARGET_ALL}`], 1), connectTimeoutMs, () => hubDownError('(連線逾時)')),
@@ -87,6 +90,9 @@ async function openReceiver(target, opt = {}) {
         pmFail.catch(() => {})
         await clearBounded(wpc)
         throw err
+    }
+    finally {
+        offAborted()
     }
     pmFail.catch(() => {}) //上線後之連線錯誤由重連處理, 不再中止
     return { stop: () => clearBounded(wpc) }

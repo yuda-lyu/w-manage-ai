@@ -309,11 +309,12 @@ describe('unit-eventOwner', function() {
                 let src = [
                     `import fs from 'fs'`,
                     `import WPubsubServer from ${JSON.stringify(new URL('../node_modules/w-pubsub/src/WPubsubServer.mjs', import.meta.url).href)}`,
-                    `import { getEventPaths, ensureEventToken } from ${JSON.stringify(new URL('../src/eventCommon.mjs', import.meta.url).href)}`,
+                    `import { getEventPaths, prepareEventToken } from ${JSON.stringify(new URL('../src/eventCommon.mjs', import.meta.url).href)}`,
                     `let paths = getEventPaths({ eventRoot: ${JSON.stringify(fx2.eventRoot)} })`,
                     `fs.mkdirSync(paths.root, { recursive: true })`,
-                    `let token = ensureEventToken(paths)`,
-                    `new WPubsubServer({ port: ${p2}, host: '127.0.0.1', storage: paths.dbDir, tokens: [token] })`,
+                    `let tk = prepareEventToken(paths)`,
+                    `tk.save()`,
+                    `new WPubsubServer({ port: ${p2}, host: '127.0.0.1', storage: paths.dbDir, tokens: [tk.token] })`,
                     `setTimeout(() => { fs.writeFileSync(${JSON.stringify(pidLate)}, '1'); fs.writeFileSync(paths.hubPid, String(process.pid)) }, 2500)`,
                     `setTimeout(() => process.exit(0), 20000)`,
                 ].join('\n')

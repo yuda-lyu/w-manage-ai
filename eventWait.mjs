@@ -1,7 +1,7 @@
 //單次等候本機事件: 對象有「從未通知過」或「通知後逾--remind-min仍未確認」之事件即結束; 同一對象同時只容一個接收端(eventWait與eventStream共用)
 //對象名只屬一個專案: 第一次訂閱者之專案為擁有者, 他專案以同名訂閱即拒(5); 同一專案之新session照常接手
 //用法: node eventWait.mjs --target <名稱> [--timeout-min N] [--remind-min N] [--handover] [--owner 專案資料夾] [--hook [--attended]] [--port N] [--event-root 資料夾]
-//  --target       對象名(英數、底線、連字號, 1至64字元; 不可為_all); 命名: <專案名> 或 <專案名>_<任務>(合計至多64字元)
+//  --target       對象名(英數、底線、連字號, 1至64字元; 不可為_all或Windows保留名, 如CON、NUL); 命名: <專案名> 或 <專案名>_<任務>(合計至多64字元)
 //  --handover     對象已有接收端時, 請其自行結束並接手(持有者於心跳時看到, 10秒內交接; 不殺行程); 無接收端時照常
 //  --owner        指定本專案根(預設: cwd往上含.git之夾, 無者為cwd; --hook模式優先取環境變數CLAUDE_PROJECT_DIR)
 //  --timeout-min  最久等候分鐘數(可含小數), 預設30(--hook時預設55)

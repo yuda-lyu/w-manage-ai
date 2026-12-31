@@ -5,7 +5,7 @@ import { getSessionHint } from './claudeSwitchLog.mjs'
 import { SLOTS_BUSY_REASON, ALREADY_REASON } from './claudeRotate.mjs'
 import { STOP_WAIT_MS } from './claudeWatch.mjs'
 import { createKeepShow } from './cliKeep.mjs'
-import { EXIT, makeEmit, parseFlags, toNum, toInt, watcherLines, stopWaitText, stopWatchText, onStopSignals, singleHelp } from './cliCommon.mjs'
+import { EXIT, makeEmit, parseFlags, maskCtl, toNum, toInt, watcherLines, stopWaitText, stopWatchText, onStopSignals, singleHelp } from './cliCommon.mjs'
 
 
 let { rotateClaude, startRotateClaude, getWatchClaude, stopWatchClaude } = WManageAi
@@ -65,13 +65,13 @@ function toText(r, threshold) {
     let used = r.usedPercent === null ? '未知' : `${r.usedPercent}%`
     let cs = r.candidates.map((c) => {
         let s = { 'ok': '可用', 'blocked': '已達門檻', 'unknown': '額度未知', 'login-expired': '登入已過期', 'stale': '槽位可能過期(略過)', 'invalid-credentials': '須重新登入(略過)', 'unreadable': '槽位讀不到(略過)' }[c.state]
-        return `${c.email}:${s}${c.usedPercent === undefined ? '' : ` ${c.usedPercent}%`}${c.until ? ` 至${c.until}` : ''}`
+        return `${maskCtl(c.email)}:${s}${c.usedPercent === undefined ? '' : ` ${c.usedPercent}%`}${c.until ? ` 至${c.until}` : ''}`
     }).join('; ')
     let t = {
         'keep': `未達門檻, 續用 ${r.from}(${used} / ${threshold}%)`,
         'switched': `已切換: ${r.from}(${used}) -> ${r.to}${r.reason ? '(其額度未知, 下次檢查時確認)' : ''}`,
         'single': `帳號不足, 不動作: ${r.reason}`,
-        'not-in-list': `使用中帳號 ${r.from || '(無)'} 不在清單內, 不動作`,
+        'not-in-list': `使用中帳號 ${maskCtl(r.from) || '(無)'} 不在清單內, 不動作`,
         'quota-error': `查不到 ${r.from} 之額度, 不動作: ${r.reason}`,
         'exhausted': `${r.from} 已達門檻(${used}), 但清單內已無可用帳號`,
         'changed': r.reason === ALREADY_REASON ? `使用中之登入經查證本即屬 ${r.from}, 已更正全域設定, 不需切換` : '判斷期間使用中帳號已被他方切換, 不動作',

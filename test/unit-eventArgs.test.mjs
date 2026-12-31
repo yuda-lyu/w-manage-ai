@@ -53,6 +53,22 @@ describe('unit-eventArgs', function() {
         let env = { CLAUDE_CODE_SESSION_ATTENDED: '1' }
         let MSG = (name, positive) => `${name}須為${positive ? '大於0' : '不小於0'}且不超過525600之數字(分鐘)`
 
+        //watchWait, 記下其後所設逾10分鐘之計時器(即等候之上限)於seen, 並於設下後隨即中止signal: 設下時, 串流啟動時應列出者皆已列出
+        let watchWait = () => {
+            stubs.restore()
+            let seen = []
+            let ctrl = new AbortController()
+            let orig = globalThis.setTimeout
+            stubs.stub(globalThis, 'setTimeout', (fn, ms, ...args) => {
+                if (ms > 600000) {
+                    seen.push(ms)
+                    queueMicrotask(() => ctrl.abort())
+                }
+                return orig(fn, ms, ...args)
+            })
+            return { seen, signal: ctrl.signal }
+        }
+
         it('timeoutMin、remindMin、maxMinutes給了而無效: waitEvent、streamEvent、runHook以固定訊息reject, 不取對象鎖、不連線', async () => {
             let calls = [
                 ['timeoutMin', true, (v) => waitEvent({ target: 'alpha', timeoutMin: v }, opt)],
@@ -103,18 +119,10 @@ describe('unit-eventArgs', function() {
 
         it('未給者之預設: 等候30分鐘(hook與runHook為55)、串流29分鐘', async () => {
             await fx.startHub({ port: opt.port })
-            let orig = globalThis.setTimeout
-            let seen = []
-            stubs.stub(globalThis, 'setTimeout', (fn, ms, ...args) => {
-                seen.push(ms)
-                return orig(fn, ms, ...args)
-            })
             let run = async (fun) => {
-                seen = []
-                let ctrl = new AbortController()
-                ctrl.abort()
-                await fun(ctrl.signal)
-                return seen.filter((ms) => ms > 600000)
+                let w = watchWait()
+                await fun(w.signal)
+                return w.seen
             }
             assert.deepStrictEqual(await run((signal) => waitEvent({ target: 'alpha', signal }, opt)), [30 * 60000])
             assert.deepStrictEqual(await run((signal) => waitEvent({ target: 'alpha', signal, hook: true }, opt)), [55 * 60000])
@@ -125,24 +133,16 @@ describe('unit-eventArgs', function() {
 
         it('命令列未給者之預設: eventWait為30分鐘(--hook為55)、eventStream為29分鐘', async () => {
             await fx.startHub({ port: opt.port })
-            let orig = globalThis.setTimeout
-            let seen = []
-            stubs.stub(globalThis, 'setTimeout', (fn, ms, ...args) => {
-                seen.push(ms)
-                return orig(fn, ms, ...args)
-            })
-            let ctrl = new AbortController()
-            ctrl.abort()
             let calls = [
                 [runWaitCli, [], 0, 30],
                 [runWaitCli, ['--hook', '--attended'], 2, 55],
                 [runStreamCli, [], 0, 29],
             ]
             for (let [i, [run, args, code, min]] of calls.entries()) {
-                writeInbox(paths, 'alpha', mkEv(i + 1)) //有待通知者即結束
-                seen = []
-                let r = await run(['--target', 'alpha', ...args], { opt, out: () => {}, err: () => {}, env: {}, stdinText: '', signal: ctrl.signal })
-                assert.deepStrictEqual([r, seen.filter((ms) => ms > 600000)], [code, [min * 60000]])
+                writeInbox(paths, 'alpha', mkEv(i + 1)) //等候者有待通知者即結束; 串流由signal結束
+                let w = watchWait()
+                let r = await run(['--target', 'alpha', ...args], { opt, out: () => {}, err: () => {}, env: {}, stdinText: '', signal: w.signal })
+                assert.deepStrictEqual([r, w.seen], [code, [min * 60000]])
             }
         })
 
@@ -160,13 +160,11 @@ describe('unit-eventArgs', function() {
 
             await fx.startHub({ port: opt.port })
             let stream = async (o) => {
-                let ctrl = new AbortController()
-                ctrl.abort()
                 let n = 0
                 let onEvents = (d) => {
                     n += d.length
                 }
-                await streamEvent({ target: 'alpha', signal: ctrl.signal, onEvents }, o)
+                await streamEvent({ target: 'alpha', signal: watchWait().signal, onEvents }, o)
                 return n
             }
             assert.deepStrictEqual([await at(1800000 - 1, stream), await at(1800000, stream)], [0, 1])

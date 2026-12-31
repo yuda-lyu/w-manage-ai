@@ -29,6 +29,20 @@ async function clearBounded(wpc, ms = 3000) {
 }
 
 
+//onAborted, signal(沒有者為null)中止時呼叫fun一次, 已中止者立即呼叫; 回傳移除監聽之函數, 結束時須呼叫(signal可由使用端長期重複使用, 不移除即累積)
+function onAborted(signal, fun) {
+    if (signal === null) {
+        return () => {}
+    }
+    if (signal.aborted) {
+        fun()
+        return () => {}
+    }
+    signal.addEventListener('abort', fun, { once: true })
+    return () => signal.removeEventListener('abort', fun)
+}
+
+
 //isConnRefused, 錯誤是否為連線被拒或位址不通(中樞未啟動); mqtt.js可能以AggregateError包住多個位址之錯誤
 function isConnRefused(err) {
     if (err === null || typeof err !== 'object') {
@@ -88,4 +102,4 @@ function needToken(paths) {
 }
 
 
-export { withTimeout, clearBounded, isConnRefused, isAuthRefused, probeHub, hubDownError, needToken }
+export { withTimeout, clearBounded, onAborted, isConnRefused, isAuthRefused, probeHub, hubDownError, needToken }

@@ -6,7 +6,7 @@ import { countUsable, isSingle } from './claudeMulti.mjs'
 import { scanSlots, accountOf, targetOf } from './claudeSlots.mjs'
 import { readLive, readMarker, isUnfinished } from './claudeOwner.mjs'
 import { listRenewing } from './claudeSlotsLock.mjs'
-import { EXIT, singleHelp } from './cliCommon.mjs'
+import { EXIT, maskCtl, singleHelp } from './cliCommon.mjs'
 import { getSessionHint } from './claudeSwitchLog.mjs'
 
 
@@ -56,7 +56,7 @@ async function runSwitchCli(args, env = {}) {
             out(`目前已是 ${r.to}, 未切換(${r.slotKept ? '槽位所存者較新, 未同步' : '已同步其最新憑證至槽位'})`)
         }
         else {
-            out(`已切換: ${r.from || '(無)'} -> ${r.to}`)
+            out(`已切換: ${maskCtl(r.from) || '(無)'} -> ${r.to}`)
         }
         for (let w of r.warnings) {
             out(`注意: ${w}`)
@@ -76,7 +76,7 @@ async function runSwitchCli(args, env = {}) {
             }
             let oauthAccount = gc.success?.oauthAccount
             let e = isestr(oauthAccount?.emailAddress) ? accountOf({ oauthAccount }, await scanSlots(p.slotsRoot).catch(() => [])).email : '(無)'
-            out(`${observeMs / 1000}秒後全域設定之帳號: ${e}${e === r.to ? '' : '(已被改回, 請回報)'}`)
+            out(`${observeMs / 1000}秒後全域設定之帳號: ${maskCtl(e)}${e === r.to ? '' : '(已被改回, 請回報)'}`)
         }
         return EXIT.ok
     }

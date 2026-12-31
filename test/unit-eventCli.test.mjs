@@ -11,6 +11,8 @@ import { getEventPaths, readEventToken, DEFAULT_PORT, EVENT_EXIT, HOOK_WAKE } fr
 import { listInbox, readNotified } from '../src/eventInbox.mjs'
 import { openReceiver } from '../src/eventReceiver.mjs'
 import { runHook, ATTENDED_ENV } from '../src/eventHook.mjs'
+import { waitEvent, streamEvent, ackEvent, closeTarget } from '../src/eventWait.mjs'
+import { eventSend } from '../src/eventSend.mjs'
 import { probeHub } from '../src/eventClient.mjs'
 import { runHubCli, runSendCli, runWaitCli, runStreamCli, runAckCli, runHookConfigCli, parseEventFlags } from '../src/cliEvent.mjs'
 import { createEventFixture, getFreePort, sleep, waitFor } from './tools/eventFixture.mjs'
@@ -153,6 +155,55 @@ describe('unit-eventCli', function() {
                 let r = await cap(fn, args, { opt: { eventRoot: fx.eventRoot, port } })
                 assert.match(r.err, /^--event-root 須為非空之資料夾路徑\(空字串會被解析為目前之工作目錄\)\n用法:/)
             }
+        })
+
+        it('對象名為Windows保留之裝置名: 全部命令以離開碼2拒絕並說明, 全部函數以EVENT_INVALID拒絕, 不連線、不建立任何檔案', async () => {
+            let opt = { eventRoot: path.join(fx.root, 'unused'), port }
+            //各命令之說明: 只有發布者可給_all(其對象由函數核對, 訊息不帶旗標之--)
+            let ruleOf = (fn) => (fn === runSendCli ? /^target須為英數[^\n]*\(_all為廣播; 不可為Windows保留名[^\n]*\n用法:/ : /^--(?:close-)?target 須為英數[^\n]*\(不可為_all或Windows保留名[^\n]*\n用法:/)
+            for (let v of ['nul', 'CON', 'Com1']) {
+                for (let [fn, args] of [
+                    [runSendCli, ['--target', v, '--type', 't', 'x']],
+                    [runWaitCli, ['--target', v]],
+                    [runWaitCli, ['--target', v, '--hook', '--attended']],
+                    [runStreamCli, ['--target', v]],
+                    [runAckCli, ['--target', v, 'ev1']],
+                    [runAckCli, ['--close-target', v]],
+                    [runHookConfigCli, ['--target', v]],
+                ]) {
+                    let r = await cap(fn, args, { opt })
+                    assert.deepStrictEqual([r.code, r.out], [2, ''], `${fn.name} ${args.join(' ')}: ${r.err}`)
+                    assert.match(r.err, ruleOf(fn), `${fn.name} ${args.join(' ')}`)
+                }
+                for (let [name, fn] of [
+                    ['eventSend', () => eventSend({ target: v, type: 't', content: 'x' }, opt)],
+                    ['waitEvent', () => waitEvent({ target: v, timeoutMin: 0.05 }, opt)],
+                    ['streamEvent', () => streamEvent({ target: v, maxMinutes: 0.05 }, opt)],
+                    ['runHook', () => runHook({ target: v, timeoutMin: 0.05, attended: true }, {}, opt)],
+                    ['ackEvent', async () => ackEvent(v, ['ev1'], opt)],
+                    ['closeTarget', () => closeTarget({ target: v }, opt)],
+                ]) {
+                    await assert.rejects(fn, { code: 'EVENT_INVALID', message: /Windows保留名/ }, `${name} ${v}`)
+                }
+            }
+            assert.strictEqual(fs.existsSync(opt.eventRoot), false)
+        })
+
+        it('eventHookConfig --owner為相對路徑而工作目錄含$: 離開碼2, 不印出命令(真實命令列)', async () => {
+            let cwd = path.join(fx.root, 'work$1dir')
+            fs.mkdirSync(cwd)
+            let r = await fx.cli('eventHookConfig.mjs', ['--target', 'a', '--owner', '.'], { cwd })
+            assert.deepStrictEqual([r.code, r.stdout], [2, ''], r.stderr)
+            assert.match(r.stderr, /^owner須為非空路徑/)
+        })
+
+        it('設定片段之命令可被eventWait之命令列接受: 極小之提醒間隔亦然', async () => {
+            let r = await cap(runHookConfigCli, ['--target', 'a', '--remind-min', '0.0000001'])
+            assert.strictEqual(r.code, 0, r.err)
+            let m = /--target a --hook .*$/.exec(JSON.parse(r.out).hooks.Stop[0].hooks[0].command)
+            assert.match(m[0], / --remind-min 0\.0000001(?: |$)/)
+            let w = await cap(runWaitCli, m[0].split(' '), { opt: { eventRoot: fx.eventRoot, port }, env: attendedEnv('0'), stdinText: '' }) //非互動: 參數通過後立即以0結束
+            assert.deepStrictEqual([w.code, w.err], [0, ''])
         })
 
         it('eventHookConfig: 設定片段之驗證失敗(命令用之路徑含雙引號)亦為用法錯誤(離開碼2、stdout無輸出), 不以例外結束', async () => {

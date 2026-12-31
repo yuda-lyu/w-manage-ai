@@ -14,7 +14,7 @@ import fsDeleteFileSafe from 'wsemi/src/fsDeleteFileSafe.mjs'
 import getQuotaClaude from 'w-dispatch-ai/src/quota/getQuotaClaude.mjs'
 import { getClaudePaths, resolveClaudeExe } from './claudePaths.mjs'
 import { lockNotes } from './dirLock.mjs'
-import { readJsonFile, writeTextAtomic, getCredInfo, tokenOf, isExpired, needsLogin, loginGap, compareCred, SAME_LOGIN_MS, hasProfile, isSameId, isBlank, writeSlotProfile, writeSlotMeta } from './claudeStore.mjs'
+import { readJsonFile, writeTextAtomic, getCredInfo, tokenOf, isExpired, needsLogin, loginGap, compareCred, SAME_LOGIN_MS, hasProfile, isSameId, isBlank, isRefusedName, BAD_NAME, writeSlotProfile, writeSlotMeta } from './claudeStore.mjs'
 import { nameOf, scanSlot, scanSlots, credOf, slotUuid, isProfileOf, accountOf, isTwin } from './claudeSlots.mjs'
 import { SLOTS_LOCK, KEEP_WAIT_MS, CLAUDE_LOCK_NAMES, WORK_NAME, acquireSlotsLock, withSlotsLock, settleSlots, hasLeft, hasRenewing, writeRenewing, removeRenewing, removeExtras } from './claudeSlotsLock.mjs'
 import { settleLive, SAVED_OTHER, backupCred, slotStateOf, detectExternal, noteLeft, unknownLiveErr } from './claudeAccounts.mjs'
@@ -67,6 +67,7 @@ let IN_USE = {
     live: 'the live credentials belong to this account',
     mixed: 'the live credentials and the global config do not belong to the same account yet',
     noFile: 'this account is in the global config but its credentials file was not found',
+    unsure: 'the live login can not be identified and may be the one of this account',
 }
 
 
@@ -227,8 +228,12 @@ function ofOther({ config, email, state, how, own, stale, warnings = [] }) {
     let slotState = own === null ? '' : slotStateOf(own, Date.now())
     let unreadable = slotState === 'unreadable' ? own.err.file : ''
     let relogin = slotState === 'relogin'
+    let isRefused = isRefusedName(config) //登入亦存不進槽位, 不建議以claudeLogin登入
     let why = ''
-    if (noSlot) {
+    if (isRefused) {
+        why = `the email of ${named} can not be used as an account name, so it can not be switched to`
+    }
+    else if (noSlot) {
         why = `${named} has no slot`
     }
     else if (unreadable !== '') {
@@ -241,13 +246,13 @@ function ofOther({ config, email, state, how, own, stale, warnings = [] }) {
         why = `the slot of ${named} may be stale`
     }
     let toUse = why === '' ? `to use ${named}, run claudeSwitch` : `to keep using ${who}, run claudeSwitch to it`
+    let add = isRefusedName(email) ? '' : `run claudeLogin to add ${who}`
+    let toSwitch = `run claudeSwitch to ${why === '' ? 'the account you want to use' : `an account other than ${named}`} (it keeps a copy first)`
     let todo = {
-        'no-slot': why === ''
-            ? `run claudeSwitch to the account you want to use (it keeps a copy first), or run claudeLogin to add ${who}`
-            : `run claudeLogin to add ${who}, or run claudeSwitch to an account other than ${named} (it keeps a copy first)`,
+        'no-slot': (why === '' ? [toSwitch, add] : [add, toSwitch]).filter((s) => s !== '').join(', or '),
         'unreadable': `sign in to ${who} again with claudeLogin`,
     }[state] ?? (named === '' ? `run claudeSwitch to ${who} to put it in the global config` : toUse)
-    let first = why === '' ? '' : `; ${why}, so sign in to it with claudeLogin before switching to it`
+    let first = why === '' ? '' : `; ${why}${isRefused ? '' : ', so sign in to it with claudeLogin before switching to it'}`
     return { state, reason: NOT_OWNER, other: email, stale, noSlot, unreadable, relogin, warnings: [...warnings, `${ownerNote(email, config)}; ${how}; ${todo}${first}`] }
 }
 
@@ -294,6 +299,9 @@ function judgeLive({ live, view, slots, marker, rec, hasRoot, settling }, now, a
     }
 
     //屬全域設定所記之帳號
+    if (isRefusedName(email)) {
+        return { state: 'unreadable', reason: BAD_NAME } //其email不合現行規則: 不論有無舊槽位皆存不進去, 不為此每次備份(切換前才備份)
+    }
     if (rest !== null) {
         return { todo: 'settle', who }
     }
@@ -861,6 +869,9 @@ async function keepWith(o) {
             return { state: 'busy', reason: busy } //他方正在換新, 或前次中斷而未能復原: 槽位內容未定
         }
         let v = judgeIdle(st, s, Date.now())
+        if (v.todo && isBlind) {
+            return { state: 'in-use', reason: IN_USE.unsure }
+        }
         if (v.todo === 'renew' && hung) {
             return { ...failed('skipped: claude did not finish for another account in this run'), skipped: true }
         }
@@ -909,17 +920,20 @@ async function keepWith(o) {
         }
     }
 
-    //全域設定沒有帳號: 使用中之登入之結果列於警告; 認不出屬於誰者另列一列(email為''), 使呼叫端不看警告文字亦分得出; 其中憑證又沒有識別與登入期限可與各槽位相較者, 換新任一槽位皆可能使使用中者作廢, 整次不動作
+    //全域設定沒有帳號: 使用中之登入之結果列於警告; 認不出屬於誰者另列一列(email為''), 使呼叫端不看警告文字亦分得出
+    //isBlind, 其中憑證又沒有識別與登入期限可與各槽位相較者: 換新任一槽位皆可能使使用中者作廢, 故其餘帳號照常列出而一律不換新; 使用中之檔尚未靜止等而未判定者亦同, 皆以認不出列之
     let accounts = []
+    let isBlind = false
     if (view.kind === 'unnamed') {
         let r = await keepUsed('')
-        note('', logText('', true, r, noted !== null), r)
         if (r.state === 'saved') {
             await reread(r.other)
         }
-        if (r.reason !== NOT_OWNER && view.uuid === '' && !view.info.refreshTokenExpiresAt && !st.slots.some((s) => !s.err && isHeldBy(view, s))) {
-            return done('error', r.state === 'unknown' ? r.reason : unknownLiveErr({ p, live: st.live, slots: st.slots }).message)
+        isBlind = r.reason !== NOT_OWNER && view.uuid === '' && !view.info.refreshTokenExpiresAt && !st.slots.some((s) => !s.err && isHeldBy(view, s))
+        if (isBlind && r.state !== 'unknown') {
+            r = { state: 'unknown', reason: unknownLiveErr({ p, live: st.live, slots: st.slots }).message, warnings: r.warnings }
         }
+        note('', logText('', true, r, noted !== null), r)
         warnings.push(...(r.warnings ?? []))
         if (r.state === 'unknown') {
             warnings.push(r.reason)
@@ -978,11 +992,11 @@ async function keepWith(o) {
  * @param {String} [opt.claudeExe] 輸入claude執行檔, 見resolveClaudeExe, 給了而無效即reject
  * @param {Function} [opt.funGetQuota=getQuotaClaude] 輸入查詢使用中之權杖屬於哪個帳號之函數, 格式同w-dispatch-ai之getQuotaClaude, 以('', { useProfile: true, timeoutMs, configDir })呼叫(configDir只在設定資料夾由opt或環境變數指定時才給), 回傳Promise之{ email }須為該權杖實際所屬之帳號, 不得為本機檔案所記者, 問不到為''; 決定是否改寫槽位, 給了而無效即reject, 預設getQuotaClaude
  * @param {String|Boolean} [opt.switchLog] 輸入切換日誌之路徑, 給false為關閉, 見switchClaude
- * @returns {Promise} 回傳Promise, resolve為{ action, reason, accounts, warnings }, action為'done'(已執行)、'switch-incomplete'(前一次切換未完成, 不動作)或'error'(使用中之檔或槽位根讀不到, 或認不出使用中帳號而其憑證又無從與各槽位相較〔已備份使用中之憑證, reason寫明備份與處置〕, 不動作; 認不出而可相較者, accounts另有其列, 其餘帳號照常), 後兩者之accounts為空陣列; accounts為[{ email, active, state, reason, stale, noSlot, unreadable, relogin, slot }], stale為true者槽位仍標記「可能過期」(否則無此鍵), noSlot、unreadable、relogin只在使用中之登入屬另一帳號, 而該列(全域設定所記)之帳號沒有槽位(noSlot為true)、其槽位讀不到(unreadable為檔名)或其登入已不可用(relogin為true)時才有, 須先登入才可切換過去, slot只在使用中之登入已被清空而有槽位時才有, 為{ state, reason, switchable }: state為'usable'(可切換過去)、'stale'(可能過期, access token到期後自動試換一次)、'unreadable'(讀不到, reason為檔名)、'failed'(本次換新未成, reason為原因; 仍標記可能過期者stale為true)或'relogin'(亦須重新登入), switchable為是否可切換過去(同listClaude); accounts之state為:
+ * @returns {Promise} 回傳Promise, resolve為{ action, reason, accounts, warnings }, action為'done'(已執行)、'switch-incomplete'(前一次切換未完成, 不動作)或'error'(使用中之檔或槽位根讀不到, 不動作; 認不出使用中帳號者為'done', accounts另有其列, 其餘帳號照常; 其憑證又無從與各槽位相較者, 其餘帳號照常列出而一律不換新), 後兩者之accounts為空陣列; accounts為[{ email, active, state, reason, stale, noSlot, unreadable, relogin, slot }], stale為true者槽位仍標記「可能過期」(否則無此鍵), noSlot、unreadable、relogin只在使用中之登入屬另一帳號, 而該列(全域設定所記)之帳號沒有槽位(noSlot為true)、其槽位讀不到(unreadable為檔名)或其登入已不可用(relogin為true)時才有, 須先登入才可切換過去, slot只在使用中之登入已被清空而有槽位時才有, 為{ state, reason, switchable }: state為'usable'(可切換過去)、'stale'(可能過期, access token到期後自動試換一次)、'unreadable'(讀不到, reason為檔名)、'failed'(本次換新未成, reason為原因; 仍標記可能過期者stale為true)或'relogin'(亦須重新登入), switchable為是否可切換過去(同listClaude); accounts之state為:
  * 使用中帳號: 'current'(槽位已是最新; 分不出孰新, 或槽位視為較新而另備份使用中之憑證並警告者同)、'saved'(已存回)、'settling'(使用中之檔剛變動, 本次不存回, reason為檔名)、'unconfirmed'(未能確認這次登入屬於哪個帳號, 本次不存回, reason為原因類別)、'unknown'(認不出這次登入屬於哪個帳號, 已備份使用中之憑證, reason寫明備份與處置: 先以claudeLogin登入要使用之帳號; 全域設定沒有帳號者之email為''且列於最前, 同一說明另列於warnings)、'no-slot'(尚無槽位, 已備份使用中之憑證)、'slot-newer'(槽位為其後另以claudeLogin重新登入者, 不以舊登入覆寫)
  * 使用中之登入屬另一帳號者: 該列為全域設定所記之帳號, reason為'the live login belongs to another account', state改為所屬帳號之槽位之處置: 'saved'(已存回)、'current'(該槽位已是最新; 該槽位沒有到期時刻, 或任一份沒有登入期限而該槽位較晚到期, 故視為較新者同, 另備份使用中之憑證)、'slot-newer'(該槽位為較新之登入, 未寫)或'no-slot'(該帳號沒有槽位, 已備份使用中之憑證); 該槽位讀不到者為'failed', 亦已備份
- * 其餘帳號: 'valid'(尚未到期, 不需換新)、'renewed'(已換新)、'in-use'(他處正在使用, 不換新, reason寫明何處)
- * 兩者皆有: 'relogin'(登入憑證已不可用, 須重新登入)、'failed'(未成, reason為原因)、'busy'(槽位正由另一行程使用, 本次略過)、'unreadable'(槽位內之檔讀不到、格式不合或沒有帳號資訊, reason為檔名; 使用中帳號者已備份使用中之憑證, 須以claudeLogin重新登入)
+ * 其餘帳號: 'valid'(尚未到期, 不需換新)、'renewed'(已換新)、'in-use'(他處正在使用, 或使用中之登入認不出屬於誰而可能即此帳號, 不換新, reason寫明何者)
+ * 兩者皆有: 'relogin'(登入憑證已不可用, 須重新登入)、'failed'(未成, reason為原因)、'busy'(槽位正由另一行程使用, 本次略過)、'unreadable'(槽位內之檔讀不到、格式不合或沒有帳號資訊, reason為檔名; 名稱不合規則者reason為'folder name', 見listClaude; 使用中帳號者已備份使用中之憑證, 須以claudeLogin重新登入)
  */
 async function keepClaude(opt) {
     return keepOnce(opt)

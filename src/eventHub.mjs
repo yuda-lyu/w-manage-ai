@@ -9,7 +9,7 @@ import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 import isPidAlive from 'wsemi/src/isPidAlive.mjs'
 import {
-    HOST, TOPIC_PREFIX, TOPIC_TIMER, HUB_CLIENT_ID, EventError, getEventPaths, getEventPort, ensureEventToken, readEventToken, isTarget, isDateMs, isEventShape, cleanTemps
+    HOST, TOPIC_PREFIX, TOPIC_TIMER, HUB_CLIENT_ID, EventError, getEventPaths, getEventPort, prepareEventToken, readEventToken, isTarget, isDateMs, isEventShape, cleanTemps
 } from './eventCommon.mjs'
 import { writeInbox } from './eventInbox.mjs'
 import { openTimers, listKeptTimers } from './eventTimers.mjs'
@@ -33,7 +33,7 @@ let READY_WAIT_MS = 5000
 /**
  * 啟動事件中樞(同一事件根目錄與埠只容一個: 埠被占用或資料庫被他方鎖住者拋錯)
  *
- * 中樞綁127.0.0.1, 資料庫於<事件根>/db, 憑證於<事件根>/token(首次啟動時隨機產生); 內含計時服務:
+ * 中樞綁127.0.0.1, 資料庫於<事件根>/db, 憑證於<事件根>/token(沒有或內容不合格者隨機產生, 於本中樞已綁埠且持有資料庫後才寫檔: 因他方中樞執行中而啟動失敗者不動憑證檔); 內含計時服務:
  * 發布端送至控制主題之排程事件存入<事件根>/timers.json, 到期時以QoS 1發布(收到PUBACK才自檔內移除), 中樞重啟後重新載入, 已到期者立即發布
  *
  * 排程檔毀損者改名保留(<事件根>/timers.json.corrupt-<時刻>)後以空排程啟動; 讀不到(占用、權限, 3秒內有限重試)或無法改名保留者不啟動;
@@ -56,7 +56,7 @@ async function startEventHub(opt = {}) {
     let paths = getEventPaths(opt)
 
     fs.mkdirSync(paths.root, { recursive: true })
-    let token = ensureEventToken(paths)
+    let { token, save: saveToken } = prepareEventToken(paths)
 
     //server
     let server = new WPubsubServer({ port, host: HOST, storage: paths.dbDir, tokens: [token] })
@@ -102,7 +102,10 @@ async function startEventHub(opt = {}) {
         if (stopped || timers.size === 0) {
             return
         }
-        let next = Math.min(...[...timers.values()].map((t) => t.dueAt))
+        let next = Infinity
+        for (let { dueAt } of timers.values()) { //逐筆比較, 不展開成引數(筆數逾引數上限即拋錯, 其後全部排程皆不發布)
+            next = Math.min(next, dueAt)
+        }
         let delayMs = retryMs > 0 ? retryMs : Math.min(Math.max(0, next - now()), TICK_MAX_MS)
         tTimer = setTimeout(() => {
             fireDue().catch((err) => log(`timer-error: ${err && err.code ? err.code : 'unknown'}`))
@@ -213,6 +216,7 @@ async function startEventHub(opt = {}) {
 
     try {
         await withTimeout(client.subscribe([TOPIC_TIMER, `${TOPIC_PREFIX}+`], 1), 15000, () => new EventError('HUB_START', '中樞內部用戶端訂閱逾時'))
+        saveToken() //至此才確定為此事件根目錄之唯一中樞(已綁埠, 且資料庫可用)
     }
     catch (err) {
         stopped = true
@@ -348,8 +352,12 @@ async function ensureEventHub(opt = {}) {
             return toResult('started', child.pid)
         }
         if (exited) {
-            //啟動之行程已結束: 可能是另一個中樞搶先啟動(埠被占), 最後再探測一次
-            await delay(300)
+            //啟動之行程已結束: 可能是另一個中樞搶先啟動(埠被占), 最後再探測一次; 中樞就緒後才寫憑證, 故尚無憑證者至多等READY_WAIT_MS
+            let end = Math.min(deadline, Date.now() + READY_WAIT_MS)
+            do {
+                await delay(300)
+            }
+            while (readEventToken(paths) === '' && Date.now() < end)
             if (await probeHub({ port, token: readEventToken(paths), timeoutMs: 2000 })) {
                 return alreadyRunning()
             }

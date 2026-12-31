@@ -11,7 +11,7 @@ import time2msTZ from 'wsemi/src/time2msTZ.mjs'
 import datems2strTZ from 'wsemi/src/datems2strTZ.mjs'
 import { getClaudePaths } from './claudePaths.mjs'
 import { withDirLocks } from './dirLock.mjs'
-import { readJsonFile, parseText, appendLine, writeTextAtomic, normEmail, isEmail } from './claudeStore.mjs'
+import { readJsonFile, parseText, appendLine, writeTextAtomic, normEmail, isEmail, isPastName } from './claudeStore.mjs'
 import { nameOf, scanSlots, accountOf, targetOf } from './claudeSlots.mjs'
 import { readLive } from './claudeOwner.mjs'
 
@@ -140,7 +140,7 @@ async function readCredits(slotsRoot) {
             throw new Error('not an object')
         }
         return Object.fromEntries(Object.entries(json).map(([email, c]) => {
-            if (normEmail(email) !== email) {
+            if (!isPastName(email)) {
                 throw new Error('not an account name')
             }
             return [email, toCredit(c)]
@@ -165,7 +165,7 @@ function atLine(line, fn) {
 async function readUsages(slotsRoot) {
     let parse = (text) => text.split('\n').map((s, i) => ({ s, line: i + 1 })).filter(({ s }) => s.trim() !== '').map(({ s, line }) => ({ line, json: atLine(line, () => JSON.parse(s)) }))
     let r = await readStored(slotsRoot, USAGE_FILE, parse, (rows) => rows.map(({ line, json }) => atLine(line, () => {
-        if (!isobj(json) || normEmail(json.email) !== json.email) {
+        if (!isobj(json) || !isPastName(json.email)) {
             throw new Error('not a usage of an account')
         }
         return { email: json.email, ...toUsage(json) }

@@ -1317,7 +1317,7 @@ describe('unit-claudeKeep', function() {
             assert.equal(brief(await run()), 'a:renewed b:valid')
         })
 
-        it('有憑證而全域設定沒有帳號: 依識別、權杖或登入期限認出者不換新, 其餘照常; 完全無從辨認者整次不動作', async function() {
+        it('有憑證而全域設定沒有帳號: 依識別、權杖或登入期限認出者不換新, 其餘照常; 完全無從辨認者各帳號照列而一律不換新、不改寫, 另列認不出者一列並警告', async function() {
             putExpired('b')
             putExpired('a', { refreshTokenExpiresAt: Date.now() + 9 * DAY })
             putLiveConfig({})
@@ -1328,10 +1328,83 @@ describe('unit-claudeKeep', function() {
             }
             putExpired('b')
             putLiveCred(cred('a', { ...noUuid, refreshToken: 'x', refreshTokenExpiresAt: undefined }))
+            fx.putSlot('c')
+            putExpired('d', { refreshToken: '' })
+            putExpired('e')
+            fs.writeFileSync(slotFp('e', '.claude.json'), 'null')
             let n = stub.calls().length
+            let before = ['a', 'b', 'c', 'd', 'e'].map((k) => [text(slotFp(k)), text(slotFp(k, '.claude.json')), meta(k)])
+            let why = 'can not identify the live account while a slot can not be read (slot e@x.com: invalid .claude.json: must be a JSON object); a copy of its credentials was kept in the _backup folder of the slots root (kept-live-credentials.json.<time>.bak). First sign in to that account with claudeLogin, so that its slot holds a login of its own, and only then sign in with Claude Code again'
             let r = await run()
-            assert.deepEqual([r.action, r.reason, r.accounts, stub.calls().length - n], ['error', 'can not identify the live account; a copy of its credentials was kept in the _backup folder of the slots root (kept-live-credentials.json.<time>.bak). First sign in to that account with claudeLogin, so that its slot holds a login of its own, and only then sign in with Claude Code again', [], 0])
+            assert.deepEqual([r.action, r.reason, r.accounts[0], brief({ accounts: r.accounts.slice(1) }), stub.calls().length - n], ['done', '', { email: '', active: true, state: 'unknown', reason: r.accounts[0].reason }, 'a:in-use b:in-use c:valid d:relogin e:unreadable', 0])
+            assert.deepEqual([row(r, 'a').reason, row(r, 'b').reason], [IN_USE.unsure, IN_USE.unsure])
+            assert.equal(r.accounts[0].reason, why)
+            assert.equal(r.warnings.filter((w) => w === why).length, 1)
             assert.deepEqual([backups('kept-live-credentials.json'), asks], [[text(p.credPath)], []])
+            assert.deepEqual(['a', 'b', 'c', 'd', 'e'].map((k) => [text(slotFp(k)), text(slotFp(k, '.claude.json')), meta(k)]), before)
+        })
+
+        it('有憑證而全域設定沒有帳號且無從辨認: 使用中之檔剛變動者同樣照列而不換新; 認得出(任一槽位之權杖相同)者其他帳號照常換新', async function() {
+            putExpired('b')
+            putLiveConfig({})
+            putLiveCred(cred('a', { ...noUuid, refreshToken: 'x', refreshTokenExpiresAt: undefined }))
+            for (let still of [true, false]) {
+                if (still) {
+                    settle()
+                }
+                let r = await run()
+                assert.deepEqual([r.action, r.accounts[0].email, r.accounts[0].state, brief({ accounts: r.accounts.slice(1) }), row(r, 'b').reason], ['done', '', 'unknown', 'a:valid b:in-use', IN_USE.unsure], String(still))
+                putLiveCred(cred('a', { ...noUuid, refreshToken: 'x', refreshTokenExpiresAt: undefined }))
+            }
+            assert.deepEqual(stub.calls(), [])
+            putLiveCred(cred('a', { ...noUuid, refreshToken: slotAuth('a').refreshToken, refreshTokenExpiresAt: undefined }))
+            settle()
+            assert.equal(brief(await run()), 'a:in-use b:renewed')
+        })
+
+        it('有憑證而全域設定沒有帳號之日誌與警告: 認不出者常駐時記一行而狀態未變不重複, 單次執行不記; 等到槽位鎖後檔案才變動者, 鎖之警告照樣帶回; 認得出而存不進去者記所屬帳號', async function() {
+            let lock = path.join(p.slotsRoot, '_slots.lock')
+            let blind = () => putLiveCred(cred('a', { ...noUuid, refreshToken: 'x', refreshTokenExpiresAt: undefined }))
+            putLiveConfig({})
+            blind()
+            settle()
+            assert.deepEqual([(await run()).accounts[0].state, keepLines()], ['unknown', []])
+            let noted = new Map()
+            for (let i = 0; i < 3; i++) {
+                await run({ noted })
+            }
+            assert.deepEqual(keepLines(), ['認不出使用中之登入屬於哪個帳號'])
+
+            let mkdir = stubs.stub(fs, 'mkdirSync', (d, ...a) => {
+                let v = mkdir(d, ...a)
+                if (path.resolve(String(d)) === path.resolve(lock)) {
+                    blind()
+                }
+                return v
+            })
+            let rm = stubs.stub(fs, 'rmSync', (d, ...a) => {
+                if (path.resolve(String(d)) === path.resolve(lock)) {
+                    throw sysErr('EBUSY')
+                }
+                return rm(d, ...a)
+            })
+            let r = await run()
+            stubs.restore()
+            assert.deepEqual([r.accounts[0].state, r.warnings.filter((w) => w.startsWith('lock '))], ['unknown', ['lock not released: _slots.lock (others wait until it is stale)']])
+            fs.rmSync(lock, { recursive: true })
+
+            putExpired('b')
+            putLiveCred(cred('b', { refreshToken: 'b-new' }))
+            settle()
+            let rename = stubs.stub(fs, 'renameSync', (a, b) => {
+                if (b === slotFp('b')) {
+                    throw sysErr('EROFS')
+                }
+                return rename(a, b)
+            })
+            await run({ noted })
+            stubs.restore()
+            assert.match(keepLines().at(-1), /^存回 b@x\.com 未成\(/)
         })
 
         it('另一設定資料夾正在使用之帳號不換新; 該夾之憑證檔已不存在或已登出者照常換新', async function() {
@@ -1668,6 +1741,32 @@ describe('unit-claudeKeep', function() {
                     fx.resetLive('a')
                 }
             }
+        })
+
+        it('登入所存回之槽位原有者不是該帳號而須先備份: 備份之前鎖被接手者, 不備份亦不寫', async function() {
+            let backups = () => {
+                let dir = path.join(p.slotsRoot, '_backup')
+                return fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => n.startsWith('replaced-credentials.')).length : 0
+            }
+            let login = () => saveLogin({ slotsRoot: p.slotsRoot, credText: cred('a', { refreshToken: 'login-rt' }), oauthAccount: profile('a'), staging: '' })
+            fx.putSlot('a')
+            fs.writeFileSync(slotFp('a'), cred('b'))
+            let before = text(slotFp('a'))
+            let isStolen = false
+            let real = stubs.stub(fs, 'readFileSync', (fp, ...rest) => {
+                let v = real(fp, ...rest)
+                if (!isStolen && path.resolve(String(fp)) === path.resolve(slotFp('a'))) {
+                    isStolen = true
+                    steal()
+                }
+                return v
+            })
+            let err = await login().catch((err) => err)
+            stubs.restore()
+            assert.deepEqual([isStolen, err.code, err.message, text(slotFp('a')) === before, backups()], [true, 'LOCK_LOST', 'lock lost: _slots.lock', true, 0])
+            fs.rmdirSync(lockDir())
+            await login() //對照: 沒有被接手者先備份再寫
+            assert.deepEqual([text(slotFp('a')) === cred('a', { refreshToken: 'login-rt' }), backups()], [true, 1])
         })
 
         it('換新後之復原, 每次寫入與刪除之前各核對仍持有鎖: 於任一步之後被接手者, 其後不寫不刪, failed, 未完成之紀錄留給其後取得鎖者復原', async function() {

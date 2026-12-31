@@ -130,6 +130,7 @@ access token 約 8 小時到期,沒在使用之帳號無人換新,其後查不�
 
 - **使用中之登入之處置**:維持、切換、自動輪換、收錄四種操作依同一次序,由同一組函數判定,只有第四步各異:①認定使用中之登入屬於哪個帳號(見下〈權杖屬於哪個帳號之查詢〉),不因哪一份較新而略過;②與該帳號之槽位比較新舊;③存回該槽位,或於沒有槽位、槽位讀不到時備份;④其後才判定目標可否切換、更正全域設定、拒絕或回報.故收錄,以及切換於取得鎖之後,雖被拒絕,只要已認定所屬,使用中之登入皆已保住,訊息或警告寫明存於何處.切換之目標有下列四種情形者不在此列:沒有槽位、槽位之憑證無效、登入已過期、槽位讀不到;取得鎖之前即拒絕,不動任何檔,使用中之登入未存回亦未備份.
 - **帳號之名稱**(登入、維持、切換、自動輪換、收錄、列表、`getActiveClaude` 共用):帳號識別(`accountUuid`)相同即同一帳號;已有槽位者,名稱一律為槽位夾名,帳號之 email 其後改過者亦同:存回原有之槽位,不另建槽位、不改夾名,尚無槽位者才以全域設定之 email 為名.任一方沒有帳號識別者以 email 比對(槽位所記者或夾名).切換之目標、`expectFrom` 與輪換之 `emails` 可給槽位夾名或現在之 email:先比對夾名,比不到而恰有一個槽位記有該 email,或該 email 即全域設定所記者,對到該帳號之槽位.同一帳號有數個槽位者(舊版於帳號改 email 後另建),輪換只算一個帳號.
+- **可作帳號名稱之 email**:名稱即資料夾名,故 email 含控制字元或格式字元(零寬、雙向控制等看不出之字元)、以點結尾,或其第一個點之前為 Windows 保留之裝置名(如 `con.a@example.com`、`nul.b@example.com`;不分大小寫、不分平台)者不可用,登入與指定帳號時拒收.既有槽位夾名如此者內容不動:列表照列而 `unreadable` 為 `folder name`(`claudeList.mjs` 標 `[名稱不合規則]`),不可切換、不換新,其餘帳號不受影響.使用中者為此種帳號時,仍可以 `claudeSwitch` 切換到其他帳號(先備份其登入並警告;要再使用它,於 Claude Code 登入),收錄與自動切換則拒絕並說明.帳號之 email 其後已改為合規則而只有夾名不合者,登入、收錄或切換時另建以現在之 email 為名之槽位,原夾不動.
 - **比較新舊**:登入期限相差在 1 分鐘以內者為同一次登入(換新不延長登入),以 access token 之到期時刻較晚者為新.不是同一次登入者,槽位之登入期限晚逾 1 天,或較晚而其 access token 亦較晚到期,為槽位較新.槽位較新者一律不寫;為較新之登入而即將切往別處(切換、自動輪換)者,先備份使用中之憑證並警告存於何處,因其後使用中之檔即被覆寫.任一份沒有登入期限者,亦以 access token 之到期時刻較晚者為新,惟無從確認是否同一次登入:槽位較早者寫入,之前先備份槽位原有者;槽位較晚者不寫,改備份使用中之憑證並警告.分不出孰新者(到期時刻相同而內容不同等),維持登入不動使用中帳號自己之槽位,切換與收錄則寫入並先備份槽位原有者;所屬為另一帳號而其槽位沒有到期時刻者視為槽位較新,不寫而備份使用中之憑證.
 - **不送訊息、不耗額度**:`claude mcp list` 只使 Claude Code 啟動並換新權杖;本套件不呼叫權杖端點.成敗只看換新後之憑證內容,不看離開碼.
 - **靜止之判定**:憑證檔滿 60 秒未再變動;全域設定亦滿 60 秒未再變動,或其帳號與本套件所記之使用中帳號(`_active.json`)相同而該紀錄已滿 60 秒(同時開多個 Claude Code 者,全域設定可能一直在變).
@@ -144,7 +145,7 @@ access token 約 8 小時到期,沒在使用之帳號無人換新,其後查不�
 - **與切換互斥**:換新後舊權杖立即作廢,故換新、切換、收錄、登入以槽位鎖(`<槽位根>/_slots.lock`)互斥,見〈切換失敗與重試〉之 `SLOTS_BUSY`.等候期間不取 Claude Code 之鎖,不影響使用中之 Claude Code.寫入與刪除槽位內各檔之前,當場核對槽位鎖仍為自己持有;已被接手者(如電腦睡眠過久)其後不寫不刪,該帳號為 `failed`(`lock lost: _slots.lock`),由其後取得槽位鎖者復原.換新之子行程結束不了者,續持槽位鎖至其結束,至多 5 分鐘;此上限只在本行程仍在執行時成立:單次執行之 `claudeKeep.mjs` 結束後,該鎖於約 15 秒後判為殘留而可由他方接手.
 - **子行程**:工作目錄為空夾(免載入專案之 MCP 設定),不帶入 `CLAUDE`、`ANTHROPIC` 開頭之環境變數;其輸出不寫入日誌.結束後移除槽位內多出之檔與資料夾(換新之前即有者不動),`.claude.json` 恢復為只含 `oauthAccount`.
 - **備份**:換新被拒、換得之內容毀損或屬他帳號者,換新前(或所換得)之原文存於 `<槽位根>/_backup/renew-credentials.json.<時間>.bak`;使用中者存回時蓋掉之另一次登入(含無從確認是否同一次者)存為 `kept-credentials.json.<時間>.bak`;使用中之登入未存回槽位而須另留一份者(所屬帳號沒有槽位、槽位讀不到、認不出所屬,或見上〈比較新舊〉),維持與收錄將使用中之憑證存為 `kept-live-credentials.json.<時間>.bak`,切換者存為 `credentials.json.<時間>.bak`(認不出所屬而拒絕者同前).各檔名留 5 份.憑證之各種備份(含切換與收錄所留者)皆適用:既有備份與新存者為同一次登入(登入期限完全相同)而較舊或相同者,由新者取代,換新多次亦只占一份;既有者較新則兩份皆留.憑證沒有登入期限者無從認定是否同一次登入,每次換新各占一份,逾 5 份即刪去較早者.備份含權杖,請勿外傳.
-- **認不出使用中帳號**(有憑證而全域設定沒有帳號,且憑證無從辨認):先備份使用中之憑證,再於 `reason` 或 `warnings` 寫明備份之檔名與處置,切換與收錄拒絕時之訊息亦同.先以 `claudeLogin` 登入該帳號,使其槽位自有一份登入,再於 Claude Code 登入:後者會蓋掉使用中之登入.維持登入以 `accounts` 內 `state` 為 `unknown` 之一列回報(全域設定沒有帳號者,`email` 為空字串且列於最前),其餘帳號照常,執行一次之離開碼為 `1`.查得之帳號尚無槽位,而其 email 恰為另一帳號之槽位夾名者(後者之 email 已改),不得混為同一帳號,亦依此處置.憑證又沒有登入期限可與各槽位相較者,換新任一槽位皆可能使使用中者作廢,整次不換新(`action` 為 `error`).使用中之檔讀不到,或前一次切換未完成時,整次不動作並說明(`error` 或 `switch-incomplete`).
+- **認不出使用中帳號**(有憑證而全域設定沒有帳號,且憑證無從辨認):先備份使用中之憑證,再於 `reason` 或 `warnings` 寫明備份之檔名與處置,切換與收錄拒絕時之訊息亦同.先以 `claudeLogin` 登入該帳號,使其槽位自有一份登入,再於 Claude Code 登入:後者會蓋掉使用中之登入.維持登入以 `accounts` 內 `state` 為 `unknown` 之一列回報(全域設定沒有帳號者,`email` 為空字串且列於最前),其餘帳號照常,執行一次之離開碼為 `1`.查得之帳號尚無槽位,而其 email 恰為另一帳號之槽位夾名者(後者之 email 已改),不得混為同一帳號,亦依此處置.憑證又沒有登入期限可與各槽位相較者,換新任一槽位皆可能使使用中者作廢,故其餘帳號照常列出而一律不換新(原應換新者為 `in-use`).使用中之檔讀不到,或前一次切換未完成時,整次不動作並說明(`error` 或 `switch-incomplete`).
 - **已知限制**:憑證自帶帳號識別而與全域設定所記者不同時,維持登入不存回、不備份亦不換新這兩個帳號(`in-use`):同一狀態也出現於登入進行到一半之時.Claude Code 目前所寫之憑證不帶帳號識別,故只會見於以其他方式產生之憑證檔;以 `claudeSwitch` 切換一次即存回並更正.
 
 ### 切換後已開啟之 session
@@ -201,7 +202,8 @@ access token 約 8 小時到期,沒在使用之帳號無人換新,其後查不�
   | 查不到 | 不存回(`unconfirmed`),下次再試 | 手動:照所認定者寫回,之前先把該槽位原有之憑證備份為 `_backup/unconfirmed-credentials.json.<時間>.bak`,並警告.自動輪換:不切換(`owner-unconfirmed`),下次檢查再試 | 存入全域設定所記之帳號(原有之憑證備份見下),並警告 |
 
   查得為另一帳號者,全域設定所記帳號之槽位依〈外部切換偵測〉標記「可能過期」,故切換之目標即該帳號者以可能過期拒絕(`SLOT_STALE`;拒絕之前使用中之登入已存回或備份),先以 `claudeLogin` 重新登入.切換之目標即查得之帳號者,照「目前已是該帳號」處理,並更正全域設定之帳號資訊.
-- **收錄覆寫槽位之前先備份**:所存槽位原有之憑證與使用中者不同時(同一帳號換發權杖後之收錄亦然),先存於 `<槽位根>/_backup/replaced-credentials.json.<時間>.bak`,既有備份為同一份或同一次登入之較舊者由新存者取代,留最近 5 份;檔名與下述警告所指者不同,故反覆收錄不會擠掉後者.備份寫不進去即拒絕,槽位不動;原有之憑證讀不到者(已重試)仍重寫,並於 `warnings` 註明未留備份.
+- **收錄覆寫槽位之前先備份**:所存槽位原有之憑證與使用中者不同時(同一帳號換發權杖後之收錄亦然),先存於 `<槽位根>/_backup/replaced-credentials.json.<時間>.bak`,既有備份為同一份或同一次登入之較舊者由新存者取代,留最近 5 份;檔名與下述警告所指者不同,故反覆收錄不會擠掉後者.備份寫不進去即拒絕,槽位不動;原有之憑證讀不到者(已重試)仍重寫,並於 `warnings` 註明未留備份.登入(`claudeLogin`)存回之槽位原有者不是該帳號之憑證時(夾名為該 email 而屬另一帳號,或已毀損、無從確認)亦同,並於 `warnings` 註明;同一帳號重新登入者,原有者即為所取代之登入,不備份.
+- **登入未完成**:登入行程起不來或未完成(如關閉登入頁)者,所建之暫存資料夾(`<槽位根>/_login-<時間>`)隨即刪除;其中已有憑證檔,或登入完成而未能存入槽位者保留,錯誤之 `staging` 為其路徑(內含權杖,處置後請自行刪除).
 - **對同一目標再執行一次即修復**:憑證存回目標帳號之槽位(不寫進先前帳號之槽位),先備份再補寫全域設定之 `oauthAccount`,`already` 仍為 `true`,`warnings` 有一筆 `global config oauthAccount was not the active account, rewritten`.直接切換至其他帳號亦可.此時 `claudeSwitch.mjs` 不受「可用帳號至少 2 個」之限制,照常執行所指定之切換(全部例外見〈何時用 / 不適用〉之前提).
 - **有未完成之切換而只憑標記或全域設定之 email 認定者**(憑證不帶 `accountUuid` 且權杖已換發;已查得其帳號者照上表,不在此列):離線無從分辨下列三種可能,故寫回槽位之前先把兩份原文存於 `<槽位根>/_backup/`:使用中憑證(`credentials.json.<時間>.bak`)與所認定帳號之槽位原有之憑證(`slot-credentials.json.<時間>.bak`),各留最近 5 份(剛寫入者一定保留,不因時鐘回調而被當成最舊者刪除;內容與既有者相同時亦重寫,故警告所指者為最近一份),`warnings` 另有一筆 `the last switch did not finish and …`,寫明認定為哪一個帳號與其後之處置;處置依警告來自切換或收錄而不同,見表下.備份含權杖,請勿外傳.
 
@@ -333,8 +335,9 @@ await wma.removeClaudeCredit('a@x.com') // => { email: 'a@x.com', removed: true 
 - **對象名**:慣例為 `<專案名>`(專案常駐之接收端)與 `<專案名>_<任務>`(同一專案同時各等各事之 session;以 `_` 分隔,因專案名常含 `-`),整名至多 64 字元,字元規則同下.
 - **對象名綁定專案**:首次以某名訂閱即記下該接收端之專案根為擁有者(`<事件根>/owners/<對象>.json`);同一專案之新 session 照常接手,**不同專案以同名訂閱即拒絕(離開碼 5,訊息列出目前擁有者)**,事件不受影響.專案根為接收端之 cwd 往上最近之含 `.git` 之資料夾(無則 cwd);`--hook` 模式優先以 `CLAUDE_PROJECT_DIR` 為起點(hook 之 cwd 未必是專案根);`--owner <資料夾>` 明給者照用(呼叫端明示其專案根;本綁定防的是不同專案誤用同名,不是存取控制,同機行程本可讀寫事件根).比較前正規化(解析實體路徑、去尾端分隔字元,Windows 不分大小寫).綁定前既有之收件匣:第一個訂閱者成為擁有者.任務結束以 `eventAck --close-target <名>` 釋放:收件匣內未確認者移入 `_done/`(不再通知,保留 7 天),擁有者紀錄改為釋放時刻(其後任何專案皆可訂閱此名;釋放前發布而尚未送達之事件不交給新擁有者;釋放當下之後才發布者留給下一個訂閱者;已排程之事件不取消,到期仍投遞).
 - **交接(`--handover`)**:`eventWait`、`eventStream`、hook 對已有接收端之對象加 `--handover`,即寫入交接請求;持有者於其心跳(至多 5 秒)看到後自行結束(不殺行程),新接收端接手,10 秒內未交接者回傳忙碌(離開碼 4).持有者為 `eventStream` 者,結束前尚未印出之事件不確認為已通知、由新接收端取得.無持有者時照常訂閱;舊版接收端不理會請求(新者 10 秒後回忙碌).
+- **中止(`signal`)**:`waitEvent({ target, signal })`、`streamEvent({ target, signal, … })` 之 `signal` 須為 `AbortSignal`(未給、`undefined` 與 `null` 即不中止),其他值拒收;任何時候中止(呼叫前即已中止,或取鎖、等候交接、連線、等待期間)皆隨即結束並釋放對象鎖與連線,不標記任何事件為已通知:`waitEvent` 回 `aborted`,`streamEvent` 照正常結束回傳.
 - **中樞代收**:寄給具名對象之事件,中樞於轉發之同時寫入該對象之收件匣,故對象從未有接收端連過時,首次訂閱即收到;`_all` 不代收(對象集合無法事先得知).代收之事件屬其後成為擁有者之專案(他專案仍被拒).寫收件匣失敗最多重送 5 次,之後記 `hold-failed` 於 `hub.log` 並放行(不使中樞停滯).`eventHub.mjs --ensure` 回報「已執行」前會等中樞就緒(代收之訂閱已完成,至多 5 秒).
-- **事件**:`{ id, target, type, source, time, content, meta }`.`target` 為對象名(英數、底線、連字號,1 至 64 字元)或 `_all`(廣播,各對象各收一份);`type` 1 至 64 字元、不含空白;`content` 為字串,**上限 16 KiB(UTF-8 位元組,逾者拒絕)**;`meta` 為選用之一般物件(序列化後至多 4096 位元組);`id` 預設為 UUID,可自給(英數、底線、連字號,1 至 128 字元,**須以英數起首**——以底線起首者會與收件匣內之記帳檔如 `_notified.json` 相撞;同 `id` 重送只通知一次);`time` 為發布之實際時間(排程者為到期發布時).
+- **事件**:`{ id, target, type, source, time, content, meta }`.`target` 為對象名(英數、底線、連字號,1 至 64 字元;Windows 保留之裝置名如 `CON`、`NUL`、`COM1` 不分大小寫、不分平台皆不可)或 `_all`(廣播,各對象各收一份);`type` 1 至 64 字元、不含空白;`content` 為字串,**上限 16 KiB(UTF-8 位元組,逾者拒絕)**;`meta` 為選用之一般物件(序列化後至多 4096 位元組);`id` 預設為 UUID,可自給(英數、底線、連字號,1 至 128 字元,**須以英數起首**——以底線起首者會與收件匣內之記帳檔如 `_notified.json` 相撞;同 `id` 重送只通知一次);`time` 為發布之實際時間(排程者為到期發布時).
 - **送達語意**:QoS 1,至少一次,接收端依 `id` 去重(已在收件匣或 `_done/` 者不再通知).發布端等到中樞確認(PUBACK)才算成功,逾時(預設 5 秒)即失敗且**不重試、不視為已送出**(要重試請自給 `id` 後重送).接收端先把事件寫入收件匣檔(暫存名再改名)成功後才向中樞確認,寫入失敗即不確認、由中樞重送.
 
 ### 命令列
@@ -374,7 +377,7 @@ node eventHookConfig.mjs --target main        //印出 Stop hook 設定片段(�
 ```alias
 ~/.w-manage-ai/event/
     db/                      中樞之 LevelDB(持久化之訂閱與待送訊息)
-    token                    隨機憑證(首次啟動中樞時建立; 本機同一使用者之程式持有它即可發布與接收)
+    token                    隨機憑證(中樞首次啟動就緒時寫入; 本機同一使用者之程式持有它即可發布與接收)
     hub.log、hub.pid         中樞日誌(逾 1 MB 輪替為 hub.log.1)與行程編號
     timers.json              排程中之事件
     timers.json.corrupt-<時刻>   毀損而改名保留之排程檔(其中排程未載入)
@@ -441,12 +444,27 @@ await hub.stop()
 - 中樞代收寫入收件匣失敗而重送者,若晚於接收端啟動時之首次核對,由週期核對(60 秒)通知.
 - 命名規則(`<專案名>`、`<專案名>_<任務>`)為慣例,程式不驗前綴.
 - `token` 檔一時讀不到(占用、權限)者不覆寫:中樞不啟動,發布端與接收端以「中樞不可連」回報並附原因.
-- 中樞已在執行時若 `token` 檔被刪除或損毀,再執行 `eventHub.mjs --ensure` 所起之新行程會先寫入新 token 才因埠被占用而結束,原中樞仍以舊 token 運作而與新 token 不符,連線會失敗:此時結束原中樞(`hub.pid` 記其行程編號)後重新 `--ensure`.
+- `token` 檔於中樞就緒(已綁定埠並持有資料庫)後才寫入;啟動失敗之一方不建立亦不改動它.中樞已在執行時 `token` 檔被刪除或損毀者,執行中之中樞不會重寫,各端連線會失敗,`--ensure` 亦啟動失敗:把該檔還原為原內容即恢復;原內容已不可得者,結束原中樞(`hub.pid` 記其行程編號)後重新 `--ensure`.
 - Claude session 被強制結束(如 `taskkill`)時,其已起之 hook 行程可能留下,持有該對象之接收端位置至其 `timeout` 結束,期間新 session 之 hook 因「已有等候者」而不叫醒;該行程之 pid 記於事件根目錄 `locks/<對象>.lock`,結束它即可(持有者已不存在之鎖立即可被接手).
 - 發布端對「連線被拒」快速失敗;對「連得上卻不回應」則等滿 `timeoutMs` 才失敗.中樞停止時,接收端與 hook 於數秒內回報(每次最多約 3 至 5 秒收尾).
 - 不含 `eventChannel`(MCP channel)與 `eventAutostart`(開機自動啟動中樞),中樞之常駐由使用者自行安排.
 
 ## Breaking changes
+
+After 1.0.27:
+- Event targets: a name that Windows reserves for a device (`CON`, `PRN`, `AUX`, `NUL`, `COM0` to `COM9`, `LPT0` to `LPT9`, in any case) is now refused with `EVENT_INVALID` (exit code 2 on the command line) on every platform, by everything that takes a target: sending, `waitEvent`, `streamEvent`, `runHook`, acknowledging, closing and `getEventHookConfig`. Such a name used to be accepted. Use another name on both sides; names that only contain such a word (`my-con`) still work.
+- Account names: an email with control or format characters (zero width, bidirectional marks), one that ends with a dot, and one whose part before the first dot is a reserved device name (`con.a@example.com`) can no longer be used as an account name. `loginClaude` rejects such an account with `login finished but the email of this account can not be used as an account name` (the error has `staging`), and the functions that take an email reject it as invalid. A slot folder that already has such a name is left as it is: `listClaude` still lists it, now with `unreadable: 'folder name'` and `switchable: false`, `keepClaude` reports it as `unreadable` and does not renew it, and `rotateClaude` skips it (candidate `state: 'unreadable'`). There is no replacement for such an account in this package. If it is the one in use, `switchClaude` to another account still works: its login is copied to `_backup` first and `warnings` says so; `captureClaude` and `rotateClaude` refuse and say why. If the email of the account is valid now and only the folder name is not (the email was changed later), `loginClaude`, `captureClaude` and `switchClaude` save it to a new slot named after the email it has now, and leave the old folder as it is.
+- `waitEvent` and `streamEvent`: a `signal` that is given but is not an `AbortSignal` is now rejected with `EVENT_INVALID` (`invalid opt.signal: must be an AbortSignal`); it used to be ignored. Pass a real `AbortSignal`, or leave it out. Aborting now works at any time: before the call, while waiting for the lock or a handover, and while connecting. It used to have no effect until the hub was connected, so the call could end with `hub-down` or keep waiting; now the state is `aborted` (`streamEvent` returns as usual), and the lock and the connection are released at once.
+- `streamEvent` does not call `onEvents` any more once it has started to end; events that arrive at that moment stay unread for the next receiver.
+- When `lockStaleMs` is short, the lock is now refreshed at least every third of it (`min(lockHeartbeatMs, lockStaleMs / 3)`), so that a running receiver is not taken for a dead one. Nothing changes with the default values.
+- `keepClaude`: when the live credentials can not be matched to any account and the global config names none, the result is now `action: 'done'` with a row for every account (after the row with `email: ''` and `state: 'unknown'`), and accounts that would have been renewed are `in-use`. It used to be `action: 'error'` with no rows. Nothing is renewed in either case. If you looked at `action` to notice this, look for a row with `state: 'unknown'` instead; `claudeKeep.mjs` still exits with 1 (or with 5 when another account has to sign in again).
+- `loginClaude`: when the slot holds credentials that can not be told to be of the account that signed in, they are copied to `_backup` (`replaced-credentials.json.<time>.bak`) first, and `warnings` says so. They used to be overwritten without a copy. If that copy can not be written, the slot stays as it was and the login is kept in the staging folder.
+- `loginClaude`: when the login process can not be started or ends with an error and has not written any credentials, its staging folder is now deleted and the error has no `staging`. Check for `err.staging` before you use it.
+- `loginClaude` compares the live account of the given `configDir` and `globalConfigPath` before and after the login. It used to look at the default folders.
+- Event hub: the `token` file is written once the hub is ready (it has its port and its database), not before. A hub that can not start no longer creates or replaces it, so it can not lock out the one that is running. If the `token` file of a running hub is lost or damaged, starting again fails until you stop that hub or put the file back.
+- Credentials files with a byte order mark at the start are now accepted wherever a slot is written, and are stored unchanged. Text that is not valid JSON is refused with a fixed message instead of the message of the JSON parser.
+- `getEventHookConfig` and `eventHookConfig.mjs`: `owner` is checked after it was made absolute. A relative `owner` is now also refused when the path of the working directory has a character that is not allowed in the hook command (a double quote, a backquote, `$`, `%` or a control character); only the relative path itself used to be checked. Run it from another folder, or rename that folder.
+- `getEventHookConfig` and `claudeAutostart.mjs --xml` write a very small `remindMin` or `--threshold` (below 0.000001) as a plain decimal. It used to be written like `1e-7`, which the commands that read it refuse. Create the settings or the task again if you used such a value.
 
 After 1.0.24:
 - New: `keepClaude` and `claudeKeep.mjs` keep the login of every stored account usable. `startRotateClaude` (`claudeRotate.mjs --interval`) now does the same every 10 minutes, right after a check: it runs `claude mcp list` for accounts that are not in use and whose access token has expired, and writes to the slots. There is no option to turn it off. A single `rotateClaude` does not do this. The result of each run is passed to `opt.onKeep`, and `claudeRotate.mjs` prints what was done or needs attention.

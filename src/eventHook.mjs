@@ -9,6 +9,7 @@ import isfun from 'wsemi/src/isfun.mjs'
 import isPlainObj from 'wsemi/src/isPlainObj.mjs'
 import { EVENT_EXIT, HOOK_WAKE, MAX_MINUTES, MINUTES, EventError, getEventPaths, chkTarget, chkMinutes, sanitizeLine, readJsonRetry, writeFileAtomic } from './eventCommon.mjs'
 import { waitEvent } from './eventWait.mjs'
+import { toDecimal } from './cliCommon.mjs'
 
 
 //Stop hook(asyncRewake)之接收端: 互動session之回合結束時背景等候事件, 有事件即以離開碼2叫醒Claude, 摘要寫在stderr
@@ -144,13 +145,17 @@ function getEventHookConfig(cfg) {
     if (eventRoot !== undefined && chkPath(eventRoot, 'eventRoot') !== '') {
         throw new EventError('EVENT_INVALID', 'eventRoot須為非空字串')
     }
+    //owner先轉為絕對路徑(即寫入命令之值)再檢查: 相對路徑所併入之目前工作目錄亦可能含不可用之字元; 不可用之值(空字串等)不轉, 由下方拒絕
+    if (owner !== undefined && chkPath(owner, 'owner') === '') {
+        owner = path.resolve(owner)
+    }
     for (let [k, v] of [['nodePath', nodePath], ['scriptPath', scriptPath], ['eventRoot', eventRoot], ['owner', owner]]) {
         if (v !== undefined && (chkPath(v, k) !== '' || /["`$%\p{Cc}]/u.test(v))) {
             throw new EventError('EVENT_INVALID', `${k}須為非空路徑, 且不得含雙引號、反引號、$、%與控制字元(hook命令以雙引號包住路徑)`)
         }
     }
     let timeoutMin = Math.max(1, Math.floor(timeoutSec / 60) - 1)
-    let parts = [`"${toFwd(nodePath)}"`, `"${toFwd(scriptPath)}"`, '--target', target, '--hook', '--timeout-min', String(timeoutMin), '--remind-min', String(Number(remindMin))]
+    let parts = [`"${toFwd(nodePath)}"`, `"${toFwd(scriptPath)}"`, '--target', target, '--hook', '--timeout-min', String(timeoutMin), '--remind-min', toDecimal(remindMin)]
     if (port !== undefined) {
         parts.push('--port', String(Number(port)))
     }
@@ -164,7 +169,7 @@ function getEventHookConfig(cfg) {
         parts.push('--handover')
     }
     if (owner !== undefined) {
-        parts.push('--owner', `"${toFwd(path.resolve(owner))}"`)
+        parts.push('--owner', `"${toFwd(owner)}"`)
     }
     let command = parts.join(' ')
     let settings = { hooks: { Stop: [{ hooks: [{ type: 'command', command, timeout: timeoutSec, asyncRewake: true }] }] } }

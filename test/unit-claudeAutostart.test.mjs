@@ -5,6 +5,7 @@ import assert from 'assert'
 import { fileURLToPath } from 'url'
 import { TASK_NAME, buildWatchTaskXml, encodeTaskXml, parseWhoamiUser, getUserSid, parseSchtasksCsv, queryTask } from '../src/claudeAutostart.mjs'
 import { parseAutostartArgs, runAutostartCli } from '../src/cliAutostart.mjs'
+import { parseRotateArgs } from '../src/cliRotate.mjs'
 import { parseXml, child, childs, dig } from './tools/xmlLite.mjs'
 import { createFixture } from './tools/claudeFixture.mjs'
 
@@ -153,6 +154,15 @@ describe('unit-claudeAutostart', function() {
         it('numeric strings are taken as their numbers (written as plain numbers)', function() {
             let r = parseXml(buildWatchTaskXml({ ...good, threshold: ' 98.5 ', intervalMin: '1e1' }))
             assert.ok(dig(r, 'Actions', 'Exec', 'Arguments').text.includes('--interval 10 --threshold 98.5 '))
+        })
+
+        it('a very small threshold is written as a plain decimal, and the written arguments are accepted by claudeRotate', function() {
+            for (let [threshold, text] of [[1e-7, '0.0000001'], ['1e-7', '0.0000001'], [2.5e-9, '0.0000000025']]) {
+                let args = dig(parseXml(buildWatchTaskXml({ ...good, threshold })), 'Actions', 'Exec', 'Arguments').text
+                assert.strict.equal(args, `"${SCRIPT}" --interval 1 --threshold ${text} --log "${LOG}"`)
+                let r = parseRotateArgs(args.slice(SCRIPT.length + 3).replace(/"/g, '').split(' '))
+                assert.strict.deepEqual([r.mode, r.interval, r.threshold], ['watch', 1, Number(threshold)])
+            }
         })
 
         it('the invalid-input messages never echo the value', function() {

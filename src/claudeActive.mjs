@@ -4,7 +4,7 @@ import isestr from 'wsemi/src/isestr.mjs'
 import isobj from 'wsemi/src/isobj.mjs'
 import genID from 'wsemi/src/genID.mjs'
 import { withDirLocks, lockNotes } from './dirLock.mjs'
-import { readJsonFile, writeTextAtomic, getCredInfo, isEmail, hasProfile, isSameId, normEmail, readSlotFile, isBlank } from './claudeStore.mjs'
+import { readJsonFile, writeTextAtomic, getCredInfo, isEmail, hasProfile, isSameId, normEmail, readSlotFile, isBlank, isBadName } from './claudeStore.mjs'
 import { nameOf, scanSlots, isProfileOf, accountOf } from './claudeSlots.mjs'
 
 
@@ -231,7 +231,7 @@ let needsLeft = (slot, rec, now) => rec !== null && isProfileOf(profileOf(rec), 
 async function markLeft(p, email, { now = Date.now(), force = false } = {}) {
     let out = { marked: [], unmarked: [], warnings: [] }
     let rec = await readRecord(p)
-    let slot = rec === null ? null : ((await scanSlots(p.slotsRoot)).find((s) => nameOf(s) === email && !isBlank(s)) ?? null)
+    let slot = rec === null ? null : ((await scanSlots(p.slotsRoot)).find((s) => nameOf(s) === email && !isBlank(s) && !isBadName(s)) ?? null)
     if (slot === null || !isProfileOf(profileOf(rec), slot)) {
         return out
     }

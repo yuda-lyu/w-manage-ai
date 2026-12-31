@@ -182,8 +182,38 @@ describe('unit-eventHook', function() {
             assert.ok(getEventHookConfig({ target: 'alpha', nodePath, scriptPath, eventRoot: okRoot }).command.includes(`--event-root "${fwd(okRoot)}"`))
         })
 
-        it('對象名須合法且不可為_all(_all只供發布)', () => {
-            for (let bad of ['', '_all', 'a/b', 'a b', 'x'.repeat(65), undefined, 5]) {
+        it('owner先轉為絕對路徑再檢查: 相對路徑所併入之目前工作目錄含不可用之字元者拒絕, 不產出命令; 絕對路徑不受目前工作目錄影響', () => {
+            let root = path.parse(process.cwd()).root
+            let orig = process.cwd
+            try {
+                for (let ch of ['$1', '`', '%x%']) {
+                    process.cwd = () => path.join(root, `work${ch}dir`)
+                    for (let owner of ['.', 'proj', './proj']) {
+                        assert.strictEqual(errMsg(() => getEventHookConfig({ target: 'alpha', nodePath, scriptPath, owner })), 'owner須為非空路徑, 且不得含雙引號、反引號、$、%與控制字元(hook命令以雙引號包住路徑)', `${ch} ${owner}`)
+                    }
+                    let abs = path.join(root, 'proj dir')
+                    assert.ok(getEventHookConfig({ target: 'alpha', nodePath, scriptPath, owner: abs }).command.endsWith(` --owner "${fwd(abs)}"`))
+                }
+                process.cwd = () => path.join(root, 'work dir')
+                assert.ok(getEventHookConfig({ target: 'alpha', nodePath, scriptPath, owner: 'proj' }).command.endsWith(` --owner "${fwd(path.join(root, 'work dir', 'proj'))}"`))
+            }
+            finally {
+                process.cwd = orig
+            }
+            for (let bad of ['', 5, null, 'a\0b', 'a"b']) {
+                assert.strictEqual(errCode(() => getEventHookConfig({ target: 'alpha', nodePath, scriptPath, owner: bad })), 'EVENT_INVALID', String(bad))
+            }
+        })
+
+        it('極小之remindMin以十進位小數寫入命令, 不寫成科學記號', () => {
+            for (let [v, s] of [[1e-7, '0.0000001'], ['1e-7', '0.0000001'], [2.5e-10, '0.00000000025'], [0.000001, '0.000001'], [0.5, '0.5']]) {
+                let { command } = getEventHookConfig({ target: 'alpha', nodePath, scriptPath, remindMin: v })
+                assert.ok(command.endsWith(` --remind-min ${s}`), command)
+            }
+        })
+
+        it('對象名須合法, 且不可為_all(_all只供發布)或Windows保留名', () => {
+            for (let bad of ['', '_all', 'a/b', 'a b', 'x'.repeat(65), undefined, 5, 'nul', 'COM1']) {
                 assert.strictEqual(errCode(() => getEventHookConfig({ target: bad })), 'EVENT_INVALID', String(bad))
             }
             assert.strictEqual(getEventHookConfig({ target: 'x'.repeat(64), nodePath, scriptPath }).command.includes(`--target ${'x'.repeat(64)} `), true)

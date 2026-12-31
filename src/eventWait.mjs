@@ -1,9 +1,11 @@
 import delay from 'wsemi/src/delay.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
+import isAbortSignal from 'wsemi/src/isAbortSignal.mjs'
 import fs from 'fs'
 import { MINUTES, IO_WAIT_MS, IO_RETRY_MS, EventError, getEventPaths, chkTarget, chkMinutes, cleanTemps } from './eventCommon.mjs'
 import { dueEvents, markNotified, cleanDone, acquireTargetLock, acquireTargetLockHandover, listInbox, ackInbox } from './eventInbox.mjs'
+import { onAborted } from './eventClient.mjs'
 import { openReceiver } from './eventReceiver.mjs'
 import { resolveProject, readOwner, ownedByOther, claimOwner, releaseOwner, ownerMessage } from './eventOwner.mjs'
 
@@ -28,16 +30,32 @@ function readCommon(opt) {
 }
 
 
-//takeLock, 取得接收端之對象鎖: 先核對擁有者(他專案者不動鎖), 取得鎖後登記為本專案(已有接收端且handover為true者請其交接); 回傳{ lock }、{ busy, holder }或{ ownerRoot }
-async function takeLock(paths, target, project, lockOpt, { handover, handoverTimeoutMs }) {
+//readSignal, 中止訊號: undefined與null為未給(null); 給了而不是AbortSignal者拒絕(當成未給者, 呼叫端之中止永不生效而無從得知)
+function readSignal(signal) {
+    if (signal === undefined || signal === null) {
+        return null
+    }
+    if (!isAbortSignal(signal)) {
+        throw new EventError('EVENT_INVALID', 'invalid opt.signal: must be an AbortSignal')
+    }
+    return signal
+}
+
+
+//takeLock, 取得接收端之對象鎖: 先核對擁有者(他專案者不動鎖), 取得鎖後登記為本專案(已有接收端且handover為true者請其交接); 回傳{ lock }、{ busy, holder }、{ ownerRoot }或{ aborted }(等候交接期間中止, 不留鎖)
+async function takeLock(paths, target, project, lockOpt, { handover, handoverTimeoutMs, isAborted }) {
     let claimed = () => ownedByOther(readOwner(paths, target), project)
     let other = claimed()
     if (other !== '') {
         return { ownerRoot: other }
     }
     let lock = handover
-        ? await acquireTargetLockHandover(paths, target, lockOpt, { timeoutMs: handoverTimeoutMs, canAsk: () => claimed() === '' })
+        ? await acquireTargetLockHandover(paths, target, lockOpt, { timeoutMs: handoverTimeoutMs, canAsk: () => !isAborted() && claimed() === '' })
         : acquireTargetLock(paths, target, lockOpt)
+    if (isAborted()) {
+        lock.release?.()
+        return { aborted: true }
+    }
     if (lock.busy) {
         //預先核對之後才被他專案占用者回報owner, 不回busy
         other = claimed()
@@ -118,22 +136,29 @@ function genIoGuard(fail, again) {
  *
  * 同一對象同時只容一個接收端(eventWait與eventStream共用對象鎖), 已有者回傳busy; handover為true時請現有持有者結束並接手;
  * 對象屬他專案者回傳owner; 中樞不可連者(收件匣內無待通知事件時)回傳hub-down, 不自動啟動中樞;
- * 回傳之事件已記為「已通知」(通知時間存於收件匣之_notified.json)
+ * 回傳之事件已記為「已通知」(通知時間存於收件匣之_notified.json);
+ * 中止(signal)隨時有效: 已中止者不取鎖、不連線即回傳, 等候交接、連線與等候期間中止者隨即結束, 釋放對象鎖與連線, 皆回傳aborted(不回傳hub-down或busy, 其間之事件不記為已通知)
  *
- * @param {Object} cfg 輸入{ target, timeoutMin, remindMin, hook, signal, handover, owner, cwd, env }; timeoutMin為等候分鐘數, 須大於0且不超過525600, 未給為30(hook為true時55), 逾2147483647毫秒(約35791分鐘, 計時器之上限)者以該上限計; remindMin為提醒間隔分鐘數, 須不小於0且不超過525600, 未給為30; 兩者給了而無效即reject(EVENT_INVALID), 不改用預設; remindMin為0表示已通知而未確認者每次皆再列出(僅供測試, 於hook模式會於每個回合結束連續叫醒); signal為AbortSignal(中止即結束並回傳aborted);
+ * @param {Object} cfg 輸入{ target, timeoutMin, remindMin, hook, signal, handover, owner, cwd, env }; timeoutMin為等候分鐘數, 須大於0且不超過525600, 未給為30(hook為true時55), 逾2147483647毫秒(約35791分鐘, 計時器之上限)者以該上限計; remindMin為提醒間隔分鐘數, 須不小於0且不超過525600, 未給為30; 兩者給了而無效即reject(EVENT_INVALID), 不改用預設; remindMin為0表示已通知而未確認者每次皆再列出(僅供測試, 於hook模式會於每個回合結束連續叫醒); signal為AbortSignal(中止即結束並回傳aborted), undefined與null為未給, 其餘不是AbortSignal者reject(EVENT_INVALID), 結束時移除監聽, 可重複使用;
  *  owner為專案根(未給者自cwd(hook為env.CLAUDE_PROJECT_DIR優先)往上找含.git之夾)
- * @param {Object} [opt={}] 輸入設定物件(port, eventRoot, connectTimeoutMs, timeReconnect, now, settleMs, recheckMs, lockStaleMs, lockHeartbeatMs, handoverTimeoutMs)
+ * @param {Object} [opt={}] 輸入設定物件(port, eventRoot, connectTimeoutMs, timeReconnect, now, settleMs, recheckMs, lockStaleMs, lockHeartbeatMs, handoverTimeoutMs); 對象鎖之更新間隔取lockHeartbeatMs(預設5000)與lockStaleMs(預設30000)三分之一之較小者
  * @returns {Promise} 回傳Promise, resolve為{ state, events, hubDown, message, holder }: state為'events'(events為[{ ev, reminder }])、'timeout'、'busy'、'owner'(另有ownerRoot)、'handover'(已交接給他接收端)、'hub-down'或'aborted';
  *  hubDown為本次是否連不上中樞(state為events時, 事件為先前已在收件匣者); reject為EventError(參數無效、擁有者紀錄無法讀取等)
  */
 async function waitEvent(cfg, opt = {}) {
-    let { target, timeoutMin, remindMin, hook = false, signal, handover = false, owner = '', cwd, env } = cfg
+    let { target, timeoutMin, remindMin, hook = false, handover = false, owner = '', cwd, env } = cfg
     chkTarget(target)
     let c = readCommon(opt)
     let paths = getEventPaths(opt)
     let timeoutMs = toTimerMs(chkMinutes(timeoutMin, 'timeoutMin', true, hook ? MINUTES.hook : MINUTES.wait))
     let remindMs = toMs(chkMinutes(remindMin, 'remindMin', false, MINUTES.remind))
     let project = resolveProject({ owner, cwd, env, hook })
+    let signal = readSignal(cfg.signal)
+    let isAborted = () => signal !== null && signal.aborted
+    let ABORTED = { state: 'aborted', events: [], hubDown: false, message: '', holder: null }
+    if (isAborted()) {
+        return ABORTED
+    }
 
     //交接請求可能於finish建立前即到達, 先記下
     let handed = false
@@ -146,7 +171,10 @@ async function waitEvent(cfg, opt = {}) {
             onHanded()
         },
     }
-    let got = await takeLock(paths, target, project, lockOpt, { handover: handover === true, handoverTimeoutMs: c.handoverTimeoutMs })
+    let got = await takeLock(paths, target, project, lockOpt, { handover: handover === true, handoverTimeoutMs: c.handoverTimeoutMs, isAborted })
+    if (got.aborted) {
+        return ABORTED
+    }
     if (got.ownerRoot !== undefined) {
         return { state: 'owner', events: [], hubDown: false, message: ownerMessage(target, got.ownerRoot), holder: null, ownerRoot: got.ownerRoot }
     }
@@ -160,6 +188,8 @@ async function waitEvent(cfg, opt = {}) {
     let tLate = null
     let tTimeout = null
     let tRecheck = null
+    let offAborted = () => {}
+    let ended = false //已結束(收尾中): 停止接收端期間仍可能有事件到達, 不再排程與讀寫收件匣
     try {
         cleanDone(paths, { now: c.now() })
         cleanTemps(paths)
@@ -170,18 +200,19 @@ async function waitEvent(cfg, opt = {}) {
             fail = reject
         })
         pm.catch(() => {}) //於await pm之前(連線期間)即可能被拒絕, 先掛上處理以免成為未處理之拒絕; await時仍會拋出
+        offAborted = onAborted(signal, () => finish(ABORTED))
         onHanded = () => finish({ state: 'handover', events: [], hubDown: false, message: '', holder: null })
         if (handed) {
             onHanded()
         }
-        let due = () => dueEvents(paths, target, { remindMs, now: c.now() })
+        let due = () => (isAborted() ? [] : dueEvents(paths, target, { remindMs, now: c.now() }))
         let mark = (list) => retryIo(() => markNotified(paths, target, list.map((x) => x.ev.id), c.now()))
         let guard = genIoGuard(fail, (ms) => {
             clearTimeout(tAgain)
             tAgain = setTimeout(check, ms)
         })
         let check = () => {
-            if (tSettle !== null || guard(due).length === 0) {
+            if (ended || tSettle !== null || guard(due).length === 0) {
                 return
             }
             //有待通知者: 稍候(settleMs)讓同批到達之事件一併寫入再回傳
@@ -195,13 +226,16 @@ async function waitEvent(cfg, opt = {}) {
         }
 
         try {
-            rcv = await openReceiver(target, { ...opt, onNew: check })
+            rcv = await openReceiver(target, { ...opt, onNew: check, signal })
         }
         catch (err) {
-            if (!(err instanceof EventError) || err.code !== 'HUB_UNREACHABLE') {
+            if (!isAborted() && (!(err instanceof EventError) || err.code !== 'HUB_UNREACHABLE')) {
                 throw err
             }
             let d = await retryIo(due)
+            if (isAborted()) {
+                return ABORTED
+            }
             if (d.length > 0) {
                 await mark(d)
                 return { state: 'events', events: d, hubDown: true, message: err.message, holder: null }
@@ -213,13 +247,6 @@ async function waitEvent(cfg, opt = {}) {
         tLate = setTimeout(check, c.settleMs) //訂閱完成前一刻發布者由中樞代收寫入, 可能晚於上面之核對
         tTimeout = setTimeout(() => finish({ state: 'timeout', events: [], hubDown: false, message: '', holder: null }), timeoutMs)
         tRecheck = setInterval(check, c.recheckMs)
-        if (signal) {
-            let abort = () => finish({ state: 'aborted', events: [], hubDown: false, message: '', holder: null })
-            if (signal.aborted) {
-                abort()
-            }
-            signal.addEventListener('abort', abort, { once: true })
-        }
         let res = await pm
         if (res.state === 'events') {
             await mark(res.events)
@@ -227,6 +254,8 @@ async function waitEvent(cfg, opt = {}) {
         return res
     }
     finally {
+        ended = true
+        offAborted()
         clearTimeout(tSettle)
         clearTimeout(tAgain)
         clearTimeout(tLate)
@@ -245,18 +274,24 @@ async function waitEvent(cfg, opt = {}) {
  *
  * 對象鎖、擁有者與交接同waitEvent; 交接時不再印出, 尚未印出之事件留在收件匣且未記為已通知, 由接手之接收端收到
  *
- * @param {Object} cfg 輸入{ target, maxMinutes, remindMin, onEvents, signal, handover, owner, cwd }; onEvents([{ ev, reminder }])為輸出函數(拋錯即結束串流並將該錯誤拋出, 已釋放接收端與對象鎖); maxMinutes為串流分鐘數, 未給為29, 其範圍、計時器上限與給了而無效之處置同waitEvent之timeoutMin; remindMin同waitEvent; signal為AbortSignal(中止即結束)
+ * @param {Object} cfg 輸入{ target, maxMinutes, remindMin, onEvents, signal, handover, owner, cwd }; onEvents([{ ev, reminder }])為輸出函數(拋錯即結束串流並將該錯誤拋出, 已釋放接收端與對象鎖); maxMinutes為串流分鐘數, 未給為29, 其範圍、計時器上限與給了而無效之處置同waitEvent之timeoutMin; remindMin同waitEvent; signal為AbortSignal(中止即結束), 其檢測、何時有效與移除監聽同waitEvent; 靜候與等候期間中止者, 尚未輸出之事件不輸出亦不記為已通知
  * @param {Object} [opt={}] 輸入設定物件(同waitEvent)
- * @returns {Promise} 回傳Promise, resolve為{ state, message, holder }: state為'ended'(滿時或被中止)、'busy'、'owner'(另有ownerRoot)、'handover'或'hub-down'
+ * @returns {Promise} 回傳Promise, resolve為{ state, message, holder }: state為'ended'(滿時, 或中止: 已中止、等候交接、連線、靜候與等候期間皆同)、'busy'、'owner'(另有ownerRoot)、'handover'或'hub-down'
  */
 async function streamEvent(cfg, opt = {}) {
-    let { target, maxMinutes, remindMin, onEvents, signal, handover = false, owner = '', cwd } = cfg
+    let { target, maxMinutes, remindMin, onEvents, handover = false, owner = '', cwd } = cfg
     chkTarget(target)
     let c = readCommon(opt)
     let paths = getEventPaths(opt)
     let maxMs = toTimerMs(chkMinutes(maxMinutes, 'maxMinutes', true, MINUTES.stream))
     let remindMs = toMs(chkMinutes(remindMin, 'remindMin', false, MINUTES.remind))
     let project = resolveProject({ owner, cwd })
+    let signal = readSignal(cfg.signal)
+    let isAborted = () => signal !== null && signal.aborted
+    let ENDED = { state: 'ended', message: '', holder: null }
+    if (isAborted()) {
+        return ENDED
+    }
 
     let handed = false
     let onHanded = () => {}
@@ -268,7 +303,10 @@ async function streamEvent(cfg, opt = {}) {
             onHanded()
         },
     }
-    let got = await takeLock(paths, target, project, lockOpt, { handover: handover === true, handoverTimeoutMs: c.handoverTimeoutMs })
+    let got = await takeLock(paths, target, project, lockOpt, { handover: handover === true, handoverTimeoutMs: c.handoverTimeoutMs, isAborted })
+    if (got.aborted) {
+        return ENDED
+    }
     if (got.ownerRoot !== undefined) {
         return { state: 'owner', message: ownerMessage(target, got.ownerRoot), holder: null, ownerRoot: got.ownerRoot }
     }
@@ -277,9 +315,12 @@ async function streamEvent(cfg, opt = {}) {
     }
     let lock = got.lock
     let rcv = null
+    let tSettle = null
     let tFlush = null
     let tMax = null
     let tRecheck = null
+    let offAborted = () => {}
+    let ended = false //已結束(收尾中): 停止接收端期間仍可能有事件到達, 不再排程, 故不再輸出亦不寫通知紀錄(留給下一個接收端)
     try {
         cleanDone(paths, { now: c.now() })
         cleanTemps(paths)
@@ -290,14 +331,15 @@ async function streamEvent(cfg, opt = {}) {
             fail = reject
         })
         pm.catch(() => {}) //於await pm之前(連線與靜候期間)即可能被拒絕, 先掛上處理以免成為未處理之拒絕; await時仍會拋出
+        offAborted = onAborted(signal, () => finish(null))
         onHanded = () => finish('handover')
         if (handed) {
             onHanded()
         }
         //take, 取待通知之事件並記為已通知; print, 交給輸出函數
         let take = () => {
-            if (handed) {
-                return [] //交接中: 不再印出也不記為已通知, 留給接手者
+            if (handed || isAborted()) {
+                return [] //交接中或已中止: 不再印出也不記為已通知, 留給接手者
             }
             let d = dueEvents(paths, target, { remindMs, now: c.now() })
             if (d.length > 0) {
@@ -311,7 +353,7 @@ async function streamEvent(cfg, opt = {}) {
             }
         }
         let schedule = (ms) => {
-            if (tFlush === null) {
+            if (!ended && tFlush === null) {
                 tFlush = setTimeout(() => {
                     tFlush = null
                     try {
@@ -325,29 +367,32 @@ async function streamEvent(cfg, opt = {}) {
         }
         let guard = genIoGuard(fail, schedule)
         try {
-            rcv = await openReceiver(target, { ...opt, onNew: () => schedule(100) })
+            rcv = await openReceiver(target, { ...opt, onNew: () => schedule(100), signal })
         }
         catch (err) {
+            if (isAborted()) {
+                return ENDED
+            }
             if (!(err instanceof EventError) || err.code !== 'HUB_UNREACHABLE') {
                 throw err
             }
             return { state: 'hub-down', message: err.message, holder: null }
         }
 
-        await delay(c.settleMs) //連線後中樞補送之離線事件一併收齊
+        //靜候, 使連線後中樞補送之離線事件一併收齊; 其間中止、交接或失敗者不等滿
+        await Promise.race([new Promise((resolve) => {
+            tSettle = setTimeout(resolve, c.settleMs)
+        }), pm])
         print(await retryIo(take))
         tMax = setTimeout(() => finish(null), maxMs)
         tRecheck = setInterval(() => schedule(100), c.recheckMs)
-        if (signal) {
-            if (signal.aborted) {
-                finish(null)
-            }
-            signal.addEventListener('abort', () => finish(null), { once: true })
-        }
         let how = await pm
-        return { state: how === 'handover' ? 'handover' : 'ended', message: '', holder: null }
+        return how === 'handover' ? { state: 'handover', message: '', holder: null } : ENDED
     }
     finally {
+        ended = true
+        offAborted()
+        clearTimeout(tSettle)
         clearTimeout(tFlush)
         clearTimeout(tMax)
         clearInterval(tRecheck)

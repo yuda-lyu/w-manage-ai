@@ -1,7 +1,7 @@
 import isestr from 'wsemi/src/isestr.mjs'
 import isobj from 'wsemi/src/isobj.mjs'
 import pmTimeout from 'wsemi/src/pmTimeout.mjs'
-import { getCredInfo, loginGap, isSameLogin, isEmail, normEmail, isBlank } from './claudeStore.mjs'
+import { getCredInfo, loginGap, isSameLogin, isMailShape, isBlank } from './claudeStore.mjs'
 import { credOf, slotUuid, profileEmail, accountOf, slotOfMail } from './claudeSlots.mjs'
 import { findOwner } from './claudeOwner.mjs'
 import { safeEmail } from './claudeSwitchLog.mjs'
@@ -29,8 +29,8 @@ async function askOwner({ p, funGetQuota, askMs = ASK_MS }) {
     catch (err) {
         return { email: '', why: err instanceof Error && err.code === 'TIMEOUT' ? 'timeout' : 'exception' }
     }
-    if (isobj(q) && isEmail(q.email)) {
-        return { email: normEmail(q.email), why: '' }
+    if (isobj(q) && isMailShape(q.email)) {
+        return { email: q.email.trim().toLowerCase(), why: '' } //不合現行規則者亦為答案(所屬已確定), 不為其建立槽位, 見settleLive
     }
     let why = isobj(q) ? [q.profileErrorType, q.errorType].find((v) => isestr(v) && /^[a-z-]{1,40}$/.test(v)) : undefined
     return { email: '', why: why ?? 'unknown' }

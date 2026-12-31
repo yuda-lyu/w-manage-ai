@@ -8,14 +8,14 @@ import assert from 'assert'
 import isPidAlive from 'wsemi/src/isPidAlive.mjs'
 import {
     DEFAULT_PORT, CONTENT_MAX_BYTES, DONE_KEEP_MS, EVENT_EXIT, HOOK_WAKE, EventError, getEventPaths, getEventPort, isTarget, chkTarget, isEventId, buildEvent, isEventShape,
-    writeFileAtomic, readEventToken, ensureEventToken, sanitizeLine
+    writeFileAtomic, sanitizeLine
 } from '../src/eventCommon.mjs'
 import { writeInbox, listInbox, readNotified, dueEvents, markNotified, ackInbox, cleanDone, acquireTargetLock, acquireTargetLockHandover } from '../src/eventInbox.mjs'
 import { releaseOwner } from '../src/eventOwner.mjs'
 import { createEventFixture, sleep, waitFor } from './tools/eventFixture.mjs'
 
 
-//事件通知之本機部分(R13): 路徑、對象名與事件之檢測、中樞憑證、收件匣(寫入、清單、通知判準、確認、_done清除)、對象鎖; 不起中樞, 全程暫存資料夾
+//事件通知之本機部分(R13): 路徑、對象名與事件之檢測、收件匣(寫入、清單、通知判準、確認、_done清除)、對象鎖; 不起中樞, 全程暫存資料夾
 
 
 let fx = null
@@ -76,6 +76,25 @@ describe('unit-eventInbox', function() {
             assert.strictEqual(errCode(() => chkTarget('a/b')), 'EVENT_INVALID')
         })
 
+        it('對象名: Windows保留之裝置名(不分大小寫, 不分平台, 供發布者亦同)無效; 只是以之起首或收尾者有效', () => {
+            for (let bad of ['CON', 'con', 'nul', 'NUL', 'Prn', 'aux', 'COM1', 'com9', 'lpt1', 'LPT9']) {
+                assert.deepStrictEqual([isTarget(bad), isTarget(bad, true), errCode(() => chkTarget(bad))], [false, false, 'EVENT_INVALID'], bad)
+            }
+            for (let ok of ['conx', 'my-con', 'con-1', 'nul_', 'com', 'com10', 'lpt', 'auxiliary']) {
+                assert.deepStrictEqual([isTarget(ok), isTarget(ok, true)], [true, true], ok)
+            }
+            assert.throws(() => chkTarget('nul'), { code: 'EVENT_INVALID', message: /Windows保留名/ })
+            assert.throws(() => chkTarget('nul', true), { code: 'EVENT_INVALID', message: /Windows保留名/ })
+            let platform = Object.getOwnPropertyDescriptor(process, 'platform')
+            try {
+                Object.defineProperty(process, 'platform', { ...platform, value: 'linux' })
+                assert.deepStrictEqual(['CON', 'nul', 'com1', 'conx'].map((v) => isTarget(v)), [false, false, false, true])
+            }
+            finally {
+                Object.defineProperty(process, 'platform', platform)
+            }
+        })
+
         it('buildEvent: 欄位檢測; content恰16384位元組可、16385位元組拒絕(以UTF-8位元組計); meta須為可序列化之一般物件且至多4096位元組', () => {
             let base = { target: 'alpha', type: 'deploy.done', source: 'ci', content: 'x' }
             let ev = buildEvent(base)
@@ -129,46 +148,6 @@ describe('unit-eventInbox', function() {
             assert.strictEqual(isEventShape({ ...mkEv(1), type: 'x'.repeat(64), source: 's'.repeat(64) }), true)
             assert.strictEqual(sanitizeLine('a\r\nb\tc'), 'a b c')
             assert.strictEqual(sanitizeLine('x'.repeat(100), 10), `${'x'.repeat(10)}...`)
-        })
-    })
-
-    describe('中樞憑證(token)', () => {
-        it('首次建立隨機token(至少64個十六進位字元)並存於token檔, 其後重讀同值; 無檔回傳空字串', () => {
-            assert.strictEqual(readEventToken(paths), '')
-            let t = ensureEventToken(paths)
-            assert.match(t, /^[0-9a-f]{64}$/)
-            assert.strictEqual(fs.readFileSync(paths.tokenFile, 'utf8').trim(), t)
-            assert.strictEqual(ensureEventToken(paths), t)
-            assert.strictEqual(readEventToken(paths), t)
-            assert.deepStrictEqual(fs.readdirSync(paths.root).filter((n) => n.startsWith('.tmp')), [])
-        })
-
-        it('兩個行程同時首次建立: 以先建者為準, 兩者取得相同token', async () => {
-            let script = path.join(fx.root, 'tok.mjs')
-            let mod = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'eventCommon.mjs')
-            fs.writeFileSync(script, `import { pathToFileURL } from 'url'\nlet m = await import(pathToFileURL(${JSON.stringify(mod)}).href)\nconsole.log(m.ensureEventToken(m.getEventPaths({ eventRoot: ${JSON.stringify(fx.eventRoot)} })))\n`)
-            let run = () => new Promise((resolve) => {
-                let out = ''
-                let c = spawn(process.execPath, [script], { windowsHide: true })
-                c.stdout.on('data', (b) => {
-                    out += b
-                })
-                c.on('close', () => resolve(out.trim()))
-            })
-            let [a, b, c] = await Promise.all([run(), run(), run()])
-            assert.match(a, /^[0-9a-f]{64}$/)
-            assert.strictEqual(a, b)
-            assert.strictEqual(a, c)
-            assert.strictEqual(readEventToken(paths), a)
-        })
-
-        it('token檔內容無效(過短或含非法字元)視為未建立, 重建後取代', () => {
-            fs.mkdirSync(paths.root, { recursive: true })
-            fs.writeFileSync(paths.tokenFile, 'short')
-            assert.strictEqual(readEventToken(paths), '')
-            let t = ensureEventToken(paths)
-            assert.match(t, /^[0-9a-f]{64}$/)
-            assert.strictEqual(readEventToken(paths), t)
         })
     })
 
@@ -533,36 +512,6 @@ describe('unit-eventInbox', function() {
             fs.mkdirSync(dirTarget)
             assert.throws(() => writeFileAtomic(dirTarget, 'x'))
             assert.deepStrictEqual(fs.readdirSync(fx.root).filter((n) => n.endsWith('.tmp')), [])
-        })
-
-        it('ensureEventToken: 暫存名為.tmp-token-<pid>-<隨機8碼>且用畢清除; link之非EEXIST錯誤拋出且不留暫存檔', () => {
-            let names = []
-            let modes = []
-            let origWrite = fs.writeFileSync
-            stub(fs, 'writeFileSync', (p, ...rest) => {
-                names.push(path.basename(String(p)))
-                modes.push(rest[1] && rest[1].mode)
-                return origWrite(p, ...rest)
-            })
-            ensureEventToken(paths)
-            assert.strictEqual(names.length, 1)
-            assert.match(names[0], new RegExp(`^\\.tmp-token-${process.pid}-[0-9a-f]{8}$`))
-            //憑證檔以0o600建立(Windows之mode不具存取控制效果, 故以寫入參數而非檔案實際權限驗)
-            assert.strictEqual(modes[0], 0o600)
-            assert.deepStrictEqual(fs.readdirSync(paths.root).filter((n) => n.startsWith('.tmp')), [])
-            //非win32: 憑證檔權限不含群組與其他人(Windows之mode不具存取控制效果, 不驗)
-            if (process.platform !== 'win32') {
-                assert.strictEqual(fs.statSync(paths.tokenFile).mode & 0o077, 0)
-            }
-
-            fs.rmSync(paths.tokenFile)
-            stub(fs, 'linkSync', () => {
-                let e = new Error('denied')
-                e.code = 'EACCES'
-                throw e
-            })
-            assert.strictEqual(errCode(() => ensureEventToken(paths)), 'EACCES')
-            assert.deepStrictEqual(fs.readdirSync(paths.root).filter((n) => n.startsWith('.tmp')), [])
         })
 
         it('清單排序: 依time先後(與檔名順序無關), 同time者依id之字串序(大小寫不混為一談)', () => {
