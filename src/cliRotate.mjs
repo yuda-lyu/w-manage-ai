@@ -64,7 +64,7 @@ function parseRotateArgs(args) {
 function toText(r, threshold) {
     let used = r.usedPercent === null ? '未知' : `${r.usedPercent}%`
     let cs = r.candidates.map((c) => {
-        let s = { 'ok': '可用', 'blocked': '已達門檻', 'unknown': '額度未知', 'login-expired': '登入已過期', 'stale': '槽位可能過期(略過)', 'invalid-credentials': '須重新登入(略過)', 'unreadable': '槽位讀不到(略過)' }[c.state]
+        let s = { 'ok': '可用', 'blocked': '已達門檻', 'unknown': '額度未知', 'login-expired': '登入已過期', 'borrowed': '借用中(略過)', 'stale': '槽位可能過期(略過)', 'invalid-credentials': '須重新登入(略過)', 'unreadable': '槽位讀不到(略過)' }[c.state]
         return `${maskCtl(c.email)}:${s}${c.usedPercent === undefined ? '' : ` ${c.usedPercent}%`}${c.until ? ` 至${c.until}` : ''}`
     }).join('; ')
     let t = {

@@ -436,9 +436,13 @@ describe('unit-eventIo', function() {
         it('等候交接: 每次再取鎖前依pollMs非阻塞等候(預設0.2秒), 至逾時為止, 不空轉', async () => {
             let holder = acquireTargetLock(paths, 'alpha')
             let waits = []
+            //時鐘由本案推進, 次數不受機器負載影響: 每次等候推進所等之毫秒(實際只讓出一次), 每讀一次推進1毫秒(不等候而空轉者亦會至逾時而結束)
+            let clock = Date.now()
+            stubs.stub(Date, 'now', () => (clock += 1))
             let orig = stubs.stub(globalThis, 'setTimeout', (fn, ms, ...args) => {
                 waits.push(ms)
-                return orig(fn, ms, ...args)
+                clock += ms
+                return orig(fn, 0, ...args)
             })
             let run = async (o) => {
                 waits = []

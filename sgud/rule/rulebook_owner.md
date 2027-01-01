@@ -31,8 +31,16 @@
   - (e)無標記而已不一致(舊版留下者):照④,與無標記時同.
   - (f)核對持有者:留下標記前後與更新標記前各呼叫一次 `chkHeld`;移除前比對內容仍為自己所寫(失去鎖後他方可能已寫入其標記).
   - (d)(g)(h)(i)(j)不適用:標記不作互斥之用,互斥由〈R2〉之鎖負責.
-- **已知限制**:①猜測可能不對(恰於未完成期間重新登入,或中止於憑證寫妥而標記尚未更新之極短期間),由備份與警告救回;②他方切換進行中之毫秒級期間,列表與輪換於鎖外可能讀到 `pending`,輪換該次不動作,下次即恢復;③`captureClaude` 寫槽位不持 Claude Code 之鎖;④標記遺失(遭他方刪除)而憑證不帶 `accountUuid` 者無從得知切換未完成,照全域設定認定,收錄亦同(登入期限與該槽位不符者另經〈R19〉查證,查得他帳號即不致存錯);⑤目標帳號之權杖使用過後,使用者於未完成期間以先前帳號重新登入,全域設定之帳號仍為 `from`,標記不作廢:憑證帶 `accountUuid` 者認得出是先前帳號,但目標帳號之槽位不標記過期;⑥已還原而標記既移除不了亦改寫不了(檔持續被他方占用)者停在 `wrote: true`,其後換發之權杖會被認成目標帳號,由備份與警告救回;⑦`_backup` 各名只留 5 份且不分帳號:標記未了結期間每次換發即收錄者,每次皆為猜測(各有警告與備份),逾 5 次即擠掉較早者;時鐘回調期間連續備份者,只保證最後一次寫入者留下;沒有登入期限之憑證無從認定是否同一次登入,每次換新各占一份.
+- **已知限制**:①猜測可能不對(恰於未完成期間重新登入,或中止於憑證寫妥而標記尚未更新之極短期間),由備份與警告救回;②他方切換進行中之毫秒級期間,列表與輪換於鎖外可能讀到 `pending`,輪換該次不動作,下次即恢復;③`captureClaude` 寫槽位不持 Claude Code 之鎖,讀取期間之變動由〈R22〉處理(晚於 1.0.28);④標記遺失(遭他方刪除)而憑證不帶 `accountUuid` 者無從得知切換未完成,照全域設定認定,收錄亦同(登入期限與該槽位不符者另經〈R19〉查證,查得他帳號即不致存錯);⑤目標帳號之權杖使用過後,使用者於未完成期間以先前帳號重新登入,全域設定之帳號仍為 `from`,標記不作廢:憑證帶 `accountUuid` 者認得出是先前帳號,但目標帳號之槽位不標記過期;⑥已還原而標記既移除不了亦改寫不了(檔持續被他方占用)者停在 `wrote: true`,其後換發之權杖會被認成目標帳號,由備份與警告救回;⑦`_backup` 各名只留 5 份且不分帳號:標記未了結期間每次換發即收錄者,每次皆為猜測(各有警告與備份),逾 5 次即擠掉較早者;時鐘回調期間連續備份者,只保證最後一次寫入者留下;沒有登入期限之憑證無從認定是否同一次登入,每次換新各占一份.
 - **盤點**:`git grep --untracked -n -E "findOwner\(|writeMarker\(|removeMarker\(|keepGuessed\(|keepBeforeRefuse\(" -- src`(`findOwner` 之呼叫 3:`identifyLive`〔四條路徑共用,〈R19〉〕、`listClaude`、`readActive`;`writeMarker` 2:留下與更新;`removeMarker` 6:`detectLive`、`finishActive`、`switchClaude` 4;`keepGuessed` 1:`settleLive`;`keepBeforeRefuse` 2:`captureLive`、`switchClaude`);`git grep --untracked -n -E "keepReplaced\(|isRenewed\(|stampOf\(" -- src`(`keepReplaced` 2:`settleLive`〔〈R19〉〕、`saveLogin`;`isRenewed` 2:`detectSwitch`、`readMarker`;`stampOf` 4:`isRenewed`、`markerTexts`、`judgeLeft`、`markLeft`);`git grep --untracked -n -E "backupText\(|backupCred\(|readRecord\(|isExempt\(" -- src`(`backupText` 之呼叫 2:`backupCred`、`prepareConfig`;`backupCred` 8:`keepGuessed` 2、`keepReplaced` 1、`keepBeforeRefuse` 2、`settleLive` 1 與 `unknownLiveErr` 1〔〈R19〉〕、`claudeKeep.mjs` 1〔〈R18〉〕;`readRecord` 3:`readMarker`〔讀不到者視同沒有〕、`markerTexts`〔讀不到者拒絕〕、`markLeft`〔〈R14〉〕;`isExempt` 1:`runSwitchCli`);`git grep --untracked -n "_switching-" -- src`(檔名只在 `claudeOwner.mjs`).測試 `test/unit-claudeOwner.test.mjs`(60 案)、`test/unit-slotFiles.test.mjs`、`test/unit-cliClaude.test.mjs`.
+
+### R22 使用中之兩份檔須為同一時刻者
+
+- **規則**:凡讀取使用中之憑證與全域設定者一律經 `readLive`(單一擁有者 `src/claudeOwner.mjs`):讀憑證、讀全域設定,再讀一次憑證;兩次所讀不同者以後者重讀,至多重讀 5 次(`LIVE_RETRIES`),仍不同者以固定訊息拋錯(`the live credentials keep changing, please try again later`).憑證檔於其間消失者視為不同.
+- **理由**:兩份檔分次讀取.`captureClaude` 等不持 Claude Code 之鎖,讀完憑證而尚未讀全域設定時 Claude Code 完成另一帳號之登入者,得到甲之憑證配乙之帳號資訊,把甲之權杖存入乙之槽位(以替身重現而證實).
+- **不取 Claude Code 之鎖**:列表與維持定時執行,取鎖會使使用中之 Claude Code 等候;且 Claude Code 之登入亦分兩次寫這兩份檔,取鎖仍可能讀到只寫了一份者.後者(讀取期間憑證未變,而全域設定尚未更新)由〈R19〉之查證與〈R18〉之〈靜止〉處理,不在本條範圍.
+- **盤點**:`git grep --untracked -n -E "readLive\(|readJsonFile\((p\.)?credPath" -- src`(`readLive` 之呼叫 16,凡讀取使用中之憑證者皆經它;直接讀憑證檔者只有 `readBoth` 2 處,與 `claudeKeep.mjs` 之 `readOthers` 1 處〔他設定資料夾之憑證,不讀其全域設定〕).
+- **測試**:`test/unit-claudeLiveRead.test.mjs`(9 案:`readLive` 4、`captureClaude` 4、`keepClaude` 1;於第 N 次讀檔之當下改寫使用中之檔,N 逐一走過).
 
 ### R17 槽位內之檔毀損
 

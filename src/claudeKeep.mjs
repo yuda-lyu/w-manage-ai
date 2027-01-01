@@ -7,16 +7,18 @@ import isPidAlive from 'wsemi/src/isPidAlive.mjs'
 import delay from 'wsemi/src/delay.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import getTrace from 'wsemi/src/getTrace.mjs'
+import pm2resolve from 'wsemi/src/pm2resolve.mjs'
 import genErr from 'wsemi/src/genErr.mjs'
 import fsReadText from 'wsemi/src/fsReadText.mjs'
 import fsDeleteFolder from 'wsemi/src/fsDeleteFolder.mjs'
 import fsDeleteFileSafe from 'wsemi/src/fsDeleteFileSafe.mjs'
 import getQuotaClaude from 'w-dispatch-ai/src/quota/getQuotaClaude.mjs'
-import { getClaudePaths, resolveClaudeExe } from './claudePaths.mjs'
+import { getClaudePaths, resolveClaudeExe, toExePath } from './claudePaths.mjs'
 import { lockNotes } from './dirLock.mjs'
 import { readJsonFile, writeTextAtomic, getCredInfo, tokenOf, isExpired, needsLogin, loginGap, compareCred, SAME_LOGIN_MS, hasProfile, isSameId, isBlank, isRefusedName, BAD_NAME, writeSlotProfile, writeSlotMeta } from './claudeStore.mjs'
 import { nameOf, scanSlot, scanSlots, credOf, slotUuid, isProfileOf, accountOf, isTwin } from './claudeSlots.mjs'
 import { SLOTS_LOCK, KEEP_WAIT_MS, CLAUDE_LOCK_NAMES, WORK_NAME, acquireSlotsLock, withSlotsLock, settleSlots, hasLeft, hasRenewing, writeRenewing, removeRenewing, removeExtras } from './claudeSlotsLock.mjs'
+import { readBorrows, borrowOf } from './claudeBorrow.mjs'
 import { settleLive, SAVED_OTHER, backupCred, slotStateOf, detectExternal, noteLeft, unknownLiveErr } from './claudeAccounts.mjs'
 import { recordKey, isRec, readRecords, profileOf, identityOf, isVerified, isStale, needsLeft } from './claudeActive.mjs'
 import { readLive, readMarker, isUnfinished, incompleteReason } from './claudeOwner.mjs'
@@ -63,6 +65,7 @@ let CLAUDE_LOCKS_STALE_MS = 60000
 
 //IN_USE, 帳號正由他處使用而不換新之原因(命令列依此分辨文字)
 let IN_USE = {
+    borrowed: 'another run is using this account',
     other: 'another settings folder is using this account',
     live: 'the live credentials belong to this account',
     mixed: 'the live credentials and the global config do not belong to the same account yet',
@@ -83,6 +86,7 @@ let LIVE_GONE = {
     relogin: 'the live login can not be used any more',
     cleared: 'the live login was cleared and the slot of this account has no usable login either',
     usable: 'the live login was cleared, but the slot of this account still holds a usable login: switch to this account to use it',
+    borrowed: 'the live login was cleared; the slot of this account holds a usable login that another run is using: switch to this account when that run has ended',
     stale: 'the live login was cleared and the slot of this account may be stale, it will be tried once when its access token has expired',
     unreadable: 'the live login was cleared and the slot of this account can not be read',
     failed: 'the live login was cleared and the slot of this account could not be renewed',
@@ -104,10 +108,11 @@ let codeOf = (err) => (isobj(err) || err instanceof Error) && isestr(err.code) ?
  *
  * @param {Object} env 輸入本行程之環境變數
  * @param {String} slotDir 輸入槽位資料夾
+ * @param {Array} [keeps=[]] 輸入不移除之變數名(大寫)
  * @returns {Object} 回傳供execCli合併之物件, 值為undefined者為移除
  */
-function getRenewEnv(env, slotDir) {
-    let drops = Object.keys(env).filter((k) => /^(?:CLAUDE|ANTHROPIC)/i.test(k)).map((k) => [k, undefined])
+function getRenewEnv(env, slotDir, keeps = []) {
+    let drops = Object.keys(env).filter((k) => /^(?:CLAUDE|ANTHROPIC)/i.test(k) && !keeps.includes(k.toUpperCase())).map((k) => [k, undefined])
     return { ...Object.fromEntries(drops), CLAUDE_CONFIG_DIR: slotDir }
 }
 
@@ -197,8 +202,9 @@ async function readState(p) {
     let { records } = await readRecords(p)
     let rec = isRec(records[recordKey(p)]) ? records[recordKey(p)] : null
     let others = await readOthers(p, records, slots)
+    let borrows = await readBorrows(p.slotsRoot)
     let view = seeActive(live, slots)
-    return { live, marker, slots, others, view, rec, hasRoot: fs.existsSync(p.slotsRoot), settling: settlingFile(p, { before, id: identityOf(live), rec }, Date.now()) }
+    return { live, marker, slots, others, borrows, view, rec, hasRoot: fs.existsSync(p.slotsRoot), settling: settlingFile(p, { before, id: identityOf(live), rec }, Date.now()) }
 }
 
 
@@ -326,7 +332,10 @@ function judgeLive({ live, view, slots, marker, rec, hasRoot, settling }, now, a
 
 
 //whyInUse, 槽位s之帳號正由他處使用而不得換新之原因, 沒有為''
-function whyInUse({ view, slots, others }, s) {
+function whyInUse({ view, slots, others, borrows }, s) {
+    if (borrowOf(borrows, s.slotDir, slots) !== null) {
+        return IN_USE.borrowed
+    }
     if (view.kind === 'no-file') {
         return view.own === s ? IN_USE.noFile : ''
     }
@@ -672,7 +681,7 @@ async function keepLogin({ p, st, who, switchLog, chkHeld }) {
     let isOther = who.email !== view.email
     let r = null
     try {
-        r = await settleLive({ p, live, who, marker, chkHeld, source: 'keep' })
+        r = await settleLive({ p, live, who, marker, chkHeld, borrows: st.borrows, source: 'keep' })
     }
     catch (err) {
         return { ...failed(errReason(err)), ...(isOther ? { other: who.email } : {}) }
@@ -728,10 +737,11 @@ async function saveActive({ p, switchLog }, email, answerOf) {
 }
 
 
-//goneOf, 使用中之登入已被清空時, 依其槽位(s為現況, 即scanSlot之結果; v為本次照沒在使用者處理之結果)分五種: slotStateOf(與claudeList共用)之四種, 另有'failed'(本次換新未成, 附原因); stale為該槽位仍標記可能過期
+//goneOf, 使用中之登入已被清空時, 依其槽位(s為現況, 即scanSlot之結果; v為本次照沒在使用者處理之結果)分五種: slotStateOf(與claudeList共用)之四種, 另有'failed'(本次換新未成, 附原因); 'usable'而借用中者不可切換過去; stale為該槽位仍標記可能過期
 function goneOf(s, v) {
     let state = slotStateOf(s, Date.now())
-    let switchable = state === 'usable'
+    let isLent = v.reason === IN_USE.borrowed
+    let switchable = state === 'usable' && !isLent
     let stale = isStale(s)
     if (state === 'unreadable') {
         return { reason: `${LIVE_GONE.unreadable} (${s.err.file})`, slot: { state, reason: s.err.file, switchable }, stale }
@@ -740,7 +750,7 @@ function goneOf(s, v) {
         let more = { 'usable': ', but it can still be switched to', 'stale': ', it may be stale' }[state] ?? ''
         return { reason: `${LIVE_GONE.failed} (${v.reason})${more}`, slot: { state: 'failed', reason: v.reason, switchable }, stale }
     }
-    return { reason: { 'usable': LIVE_GONE.usable, 'stale': LIVE_GONE.stale, 'relogin': LIVE_GONE.cleared }[state], slot: { state, reason: '', switchable }, stale }
+    return { reason: { 'usable': isLent ? LIVE_GONE.borrowed : LIVE_GONE.usable, 'stale': LIVE_GONE.stale, 'relogin': LIVE_GONE.cleared }[state], slot: { state, reason: '', switchable }, stale }
 }
 
 
@@ -992,10 +1002,10 @@ async function keepWith(o) {
  * @param {String} [opt.claudeExe] 輸入claude執行檔, 見resolveClaudeExe, 給了而無效即reject
  * @param {Function} [opt.funGetQuota=getQuotaClaude] 輸入查詢使用中之權杖屬於哪個帳號之函數, 格式同w-dispatch-ai之getQuotaClaude, 以('', { useProfile: true, timeoutMs, configDir })呼叫(configDir只在設定資料夾由opt或環境變數指定時才給), 回傳Promise之{ email }須為該權杖實際所屬之帳號, 不得為本機檔案所記者, 問不到為''; 決定是否改寫槽位, 給了而無效即reject, 預設getQuotaClaude
  * @param {String|Boolean} [opt.switchLog] 輸入切換日誌之路徑, 給false為關閉, 見switchClaude
- * @returns {Promise} 回傳Promise, resolve為{ action, reason, accounts, warnings }, action為'done'(已執行)、'switch-incomplete'(前一次切換未完成, 不動作)或'error'(使用中之檔或槽位根讀不到, 不動作; 認不出使用中帳號者為'done', accounts另有其列, 其餘帳號照常; 其憑證又無從與各槽位相較者, 其餘帳號照常列出而一律不換新), 後兩者之accounts為空陣列; accounts為[{ email, active, state, reason, stale, noSlot, unreadable, relogin, slot }], stale為true者槽位仍標記「可能過期」(否則無此鍵), noSlot、unreadable、relogin只在使用中之登入屬另一帳號, 而該列(全域設定所記)之帳號沒有槽位(noSlot為true)、其槽位讀不到(unreadable為檔名)或其登入已不可用(relogin為true)時才有, 須先登入才可切換過去, slot只在使用中之登入已被清空而有槽位時才有, 為{ state, reason, switchable }: state為'usable'(可切換過去)、'stale'(可能過期, access token到期後自動試換一次)、'unreadable'(讀不到, reason為檔名)、'failed'(本次換新未成, reason為原因; 仍標記可能過期者stale為true)或'relogin'(亦須重新登入), switchable為是否可切換過去(同listClaude); accounts之state為:
+ * @returns {Promise} 回傳Promise, resolve為{ action, reason, accounts, warnings }, action為'done'(已執行)、'switch-incomplete'(前一次切換未完成, 不動作)或'error'(使用中之檔或槽位根讀不到, 不動作; 認不出使用中帳號者為'done', accounts另有其列, 其餘帳號照常; 其憑證又無從與各槽位相較者, 其餘帳號照常列出而一律不換新), 後兩者之accounts為空陣列; accounts為[{ email, active, state, reason, stale, noSlot, unreadable, relogin, slot }], stale為true者槽位仍標記「可能過期」(否則無此鍵), noSlot、unreadable、relogin只在使用中之登入屬另一帳號, 而該列(全域設定所記)之帳號沒有槽位(noSlot為true)、其槽位讀不到(unreadable為檔名)或其登入已不可用(relogin為true)時才有, 須先登入才可切換過去, slot只在使用中之登入已被清空而有槽位時才有, 為{ state, reason, switchable }: state為'usable'(可切換過去)、'stale'(可能過期, access token到期後自動試換一次)、'unreadable'(讀不到, reason為檔名)、'failed'(本次換新未成, reason為原因; 仍標記可能過期者stale為true)或'relogin'(亦須重新登入), switchable為是否可切換過去(同listClaude; 'usable'而正由另一行程借用者為false); accounts之state為:
  * 使用中帳號: 'current'(槽位已是最新; 分不出孰新, 或槽位視為較新而另備份使用中之憑證並警告者同)、'saved'(已存回)、'settling'(使用中之檔剛變動, 本次不存回, reason為檔名)、'unconfirmed'(未能確認這次登入屬於哪個帳號, 本次不存回, reason為原因類別)、'unknown'(認不出這次登入屬於哪個帳號, 已備份使用中之憑證, reason寫明備份與處置: 先以claudeLogin登入要使用之帳號; 全域設定沒有帳號者之email為''且列於最前, 同一說明另列於warnings)、'no-slot'(尚無槽位, 已備份使用中之憑證)、'slot-newer'(槽位為其後另以claudeLogin重新登入者, 不以舊登入覆寫)
  * 使用中之登入屬另一帳號者: 該列為全域設定所記之帳號, reason為'the live login belongs to another account', state改為所屬帳號之槽位之處置: 'saved'(已存回)、'current'(該槽位已是最新; 該槽位沒有到期時刻, 或任一份沒有登入期限而該槽位較晚到期, 故視為較新者同, 另備份使用中之憑證)、'slot-newer'(該槽位為較新之登入, 未寫)或'no-slot'(該帳號沒有槽位, 已備份使用中之憑證); 該槽位讀不到者為'failed', 亦已備份
- * 其餘帳號: 'valid'(尚未到期, 不需換新)、'renewed'(已換新)、'in-use'(他處正在使用, 或使用中之登入認不出屬於誰而可能即此帳號, 不換新, reason寫明何者)
+ * 其餘帳號: 'valid'(尚未到期, 不需換新)、'renewed'(已換新)、'in-use'(他處正在使用, 正由另一行程借用〔見openClaudeIdle〕, 或使用中之登入認不出屬於誰而可能即此帳號, 不換新, reason寫明何者)
  * 兩者皆有: 'relogin'(登入憑證已不可用, 須重新登入)、'failed'(未成, reason為原因)、'busy'(槽位正由另一行程使用, 本次略過)、'unreadable'(槽位內之檔讀不到、格式不合或沒有帳號資訊, reason為檔名; 名稱不合規則者reason為'folder name', 見listClaude; 使用中帳號者已備份使用中之憑證, 須以claudeLogin重新登入)
  */
 async function keepClaude(opt) {
@@ -1009,7 +1019,7 @@ async function keepOnce(opt, inner = {}) {
     let { switchLog } = readSwitchLogOpt(rd)
     let funGetQuota = rd.strict('funGetQuota', getQuotaClaude, isfun, 'a function')
     let p = getClaudePaths(opt)
-    let exe = resolveClaudeExe(opt)
+    let exe = toExePath(resolveClaudeExe(opt))
     return keepWith({ ...inner, p, getExe: () => exe, switchLog, funGetQuota })
 }
 
@@ -1031,7 +1041,7 @@ async function keepOnce(opt, inner = {}) {
  */
 function startKeep(opt, inner = {}) {
     let rd = getOptReader('w-manage-ai startKeep', opt)
-    let { switchLog } = readSwitchLogOpt(rd)
+    let { switchLog, claudeExe } = readSwitchLogOpt(rd)
     let funGetQuota = rd.strict('funGetQuota', getQuotaClaude, isfun, 'a function')
     let intervalMs = rd.int('intervalMs', KEEP_EVERY_MS, { use: 'timer', min: 1 }, 'a positive integer of milliseconds')
     let stopPollMs = rd.int('stopPollMs', 2000, { use: 'timer', min: 1 }, 'a positive integer of milliseconds')
@@ -1039,7 +1049,6 @@ function startKeep(opt, inner = {}) {
     let trace = getTrace({ onTrace: rd('onTrace', null, isfun, 'a function', 'null') })
     let p = getClaudePaths(opt)
     resolveClaudeExe(opt)
-    let claudeExe = rd.read('claudeExe')
     let noted = new Map()
 
     //rotateWatcher, 存活之自動切換監看者; 登錄讀不到者視為沒有(照常執行: 兩者以槽位鎖互斥)
@@ -1064,12 +1073,7 @@ function startKeep(opt, inner = {}) {
             trace('result', { n, action: r.action })
         }
         if (onResult) {
-            try {
-                onResult(r)
-            }
-            catch (err) {
-                //使用端回調之錯誤不影響計時器
-            }
+            pm2resolve(onResult)(r) //不等待, 其錯誤不影響計時器
         }
     }
 
@@ -1087,4 +1091,4 @@ function startKeep(opt, inner = {}) {
 }
 
 
-export { keepClaude, keepOnce, keepWith, getRenewEnv, startKeep, IN_USE, RENEWED, LIVE_GONE, NOT_OWNER, KEEP_EVERY_MS, SETTLE_MS, RENEW_TIMEOUT_MS, ACCOUNT_MAX_MS, HOLD_MAX_MS }
+export { keepClaude, keepOnce, keepWith, readState, whyInUse, getRenewEnv, startKeep, IN_USE, RENEWED, LIVE_GONE, NOT_OWNER, KEEP_EVERY_MS, SETTLE_MS, RENEW_TIMEOUT_MS, ACCOUNT_MAX_MS, HOLD_MAX_MS }

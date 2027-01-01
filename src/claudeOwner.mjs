@@ -15,19 +15,37 @@ import { recordKey, readRecord, stampOf, isRenewed } from './claudeActive.mjs'
 //分兩階段之理由: 停在寫入憑證之前者兩份檔未動, 使用中者仍為先前帳號; 不分階段則其後換發之權杖會被認成目標帳號
 
 
-//readLive, 讀取使用中之憑證與帳號資訊; credText為憑證檔原文(檔案不存在為null; 檔案存在而無有效登入時cred為null, credText仍為其原文); 全域設定之帳號資訊沒有emailAddress(非空字串)者oauthAccount為null, 有而不是email者照樣帶出(不可存入槽位, 見claudeSlots之isProfileOf); 全域設定存在而根不是一般物件者以固定訊息拋錯
+//LIVE_RETRIES, 使用中之憑證於讀取期間又變時重讀之次數上限
+let LIVE_RETRIES = 5
+
+
+//readLive, 讀取使用中之憑證與帳號資訊, 兩者須為同一時刻者: 讀全域設定之後再讀一次憑證, 與先前所讀不同者(其間由Claude Code換新或登入)重讀, 一再改變者拋錯. 只讀不取鎖, 不使Claude Code等候. credText為憑證檔原文(檔案不存在為null; 檔案存在而無有效登入時cred為null, credText仍為其原文); 全域設定之帳號資訊沒有emailAddress(非空字串)者oauthAccount為null, 有而不是email者照樣帶出(不可存入槽位, 見claudeSlots之isProfileOf); 全域設定存在而根不是一般物件者以固定訊息拋錯
 async function readLive(p) {
-    let cred = await readJsonFile(p.credPath)
+    let { cred, gc } = await readBoth(p)
     let credText = cred ? cred.text : null
     if (cred && !getCredInfo(cred.json).valid) {
         cred = null
     }
-    let gc = await readJsonFile(p.globalConfigPath)
     if (gc && !isobj(gc.json)) {
         throw new Error('invalid global config: must be a JSON object')
     }
     let oauthAccount = gc && isobj(gc.json.oauthAccount) && isestr(gc.json.oauthAccount.emailAddress) ? gc.json.oauthAccount : null
     return { cred, credText, gc, oauthAccount }
+}
+
+
+//readBoth, 讀取使用中之兩份檔(readJsonFile之結果, 不存在為null), 見readLive
+async function readBoth(p) {
+    let cred = await readJsonFile(p.credPath)
+    for (let i = 0; i <= LIVE_RETRIES; i++) {
+        let gc = await readJsonFile(p.globalConfigPath)
+        let again = await readJsonFile(p.credPath)
+        if ((again?.text ?? null) === (cred?.text ?? null)) {
+            return { cred, gc }
+        }
+        cred = again
+    }
+    throw new Error('the live credentials keep changing, please try again later')
 }
 
 

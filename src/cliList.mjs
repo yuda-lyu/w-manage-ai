@@ -76,7 +76,7 @@ async function runListCli(args, env = {}) {
             let at = r.accessTokenExpiresInMin === null ? '?' : (r.accessTokenExpiresInMin > 0 ? `${r.accessTokenExpiresInMin}分後過期` : '已過期(使用時由Claude Code自行刷新)')
             let isBadName = r.unreadable === BAD_NAME
             let rt = r.refreshTokenExpiresInDays === null ? '?' : `${r.refreshTokenExpiresInDays}天`
-            out(`${r.active ? '*' : ' '} ${maskCtl(r.email)}  ${r.switchable ? '[可切換]' : '[不可切換]'}${r.stale ? '[可能過期]' : ''}${r.relogin ? '[須重新登入]' : ''}${r.signedOut ? '[使用中之登入已失效]' : ''}${r.unreadable ? (isBadName ? '[名稱不合規則]' : `[讀不到 ${r.unreadable}]`) : ''}  方案:${r.subscriptionType || '?'}  access token:${at}  登入剩:${rt}  來源:${r.source}  存於:${r.savedAt}`)
+            out(`${r.active ? '*' : ' '} ${maskCtl(r.email)}  ${r.switchable ? '[可切換]' : '[不可切換]'}${r.borrowed ? '[借用中]' : ''}${r.stale ? '[可能過期]' : ''}${r.relogin ? '[須重新登入]' : ''}${r.signedOut ? '[使用中之登入已失效]' : ''}${r.unreadable ? (isBadName ? '[名稱不合規則]' : `[讀不到 ${r.unreadable}]`) : ''}  方案:${r.subscriptionType || '?'}  access token:${at}  登入剩:${rt}  來源:${r.source}  存於:${r.savedAt}`)
             if (r.signedOut) {
                 out(`    ${signedOutText(r.email, { state: isBadName ? 'bad-name' : r.slotState, switchable: r.switchable, reason: r.unreadable })}`) //槽位之登入亦不可用或可能過期者, 處置相同
             }
@@ -85,6 +85,9 @@ async function runListCli(args, env = {}) {
             }
             else if (r.stale) {
                 out(`    ${STALE_REMEDY}`)
+            }
+            else if (r.borrowed) {
+                out('    另一行程正借用此帳號執行 Claude Code, 該行程結束後才可切換過去')
             }
             if (isBadName) {
                 out(`    ${BAD_NAME_REMEDY}`)

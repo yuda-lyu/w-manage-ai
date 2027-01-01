@@ -278,7 +278,7 @@ async function startEventHub(opt = {}) {
 async function ensureEventHub(opt = {}) {
     let rd = getOptReader('w-manage-ai ensureEventHub', opt)
     let timeoutMs = rd.int('timeoutMs', 20000, { use: 'timer', min: 1 }, 'a positive integer of milliseconds')
-    let hubScript = rd.strictPath('hubScript', fileURLToPath(new URL('../eventHub.mjs', import.meta.url)))
+    let hubScript = path.resolve(rd.strictPath('hubScript', fileURLToPath(new URL('../eventHub.mjs', import.meta.url)))) //探測之後才起子行程, 其間切換工作目錄者不變
     let port = getEventPort(opt)
     let paths = getEventPaths(opt)
 

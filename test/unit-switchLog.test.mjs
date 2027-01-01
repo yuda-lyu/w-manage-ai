@@ -3,6 +3,8 @@ import fs from 'fs'
 import path from 'path'
 import cp from 'child_process'
 import { syncBuiltinESMExports } from 'module'
+import { EventEmitter } from 'events'
+import { PassThrough } from 'stream'
 import { mock } from 'node:test'
 import assert from 'assert'
 import WManageAi from '../src/WManageAi.mjs'
@@ -112,6 +114,9 @@ function spyVersionSpawn(alt, onProc) {
     cp.spawn = (file, args, o) => {
         if (Array.isArray(args) && args.includes('--version')) {
             seen.push({ lockHeld: locks.some((d) => fs.existsSync(d)) })
+            if (typeof alt === 'function') {
+                return alt()
+            }
             if (alt) {
                 let proc = real(process.execPath, ['-e', alt], o)
                 if (onProc) {
@@ -545,9 +550,17 @@ describe('unit-switchLog', function() {
         })
 
         it('otherwise <exe> --version is run, before any Claude Code lock is taken', async function() {
-            let seen = spyVersionSpawn()
+            //版本查詢之時限固定為5秒, 整機負載高時真子行程可能來不及起好: 以立即印出並結束之替身代之; 真子行程之讀取由「the output is read for x.y.z」驗
+            let seen = spyVersionSpawn(() => {
+                let proc = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() })
+                setImmediate(() => {
+                    proc.stdout.on('end', () => proc.emit('close', 0, null))
+                    proc.stdout.end('3.4.5 (Claude Code)\n')
+                })
+                return proc
+            })
             await switchClaude('b@x.com', base({ claudeExe: process.execPath }))
-            assert.strict.equal(readLog()[0], START('程式庫呼叫', 'a@x.com', 'b@x.com', process.versions.node))
+            assert.strict.equal(readLog()[0], START('程式庫呼叫', 'a@x.com', 'b@x.com', '3.4.5'))
             assert.strict.deepEqual(seen, [{ lockHeld: false }])
         })
 
@@ -573,7 +586,7 @@ describe('unit-switchLog', function() {
 
         it('the output is read for x.y.z', async function() {
             spyVersionSpawn('console.log("3.4.5 (Claude Code)")')
-            assert.strict.equal(await getClaudeVersion(process.execPath), '3.4.5')
+            assert.strict.equal(await getClaudeVersion(process.execPath, { timeoutMs: 60000 }), '3.4.5')
         })
 
         //子行程印出版本後即結束, 其衍生行程仍握著輸出管道9秒

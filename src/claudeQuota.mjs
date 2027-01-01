@@ -1,5 +1,8 @@
 import isestr from 'wsemi/src/isestr.mjs'
 import isobj from 'wsemi/src/isobj.mjs'
+import pm2resolve from 'wsemi/src/pm2resolve.mjs'
+import { isExpired } from './claudeStore.mjs'
+import { mailOf } from './claudeSlots.mjs'
 
 
 //getBlocked, 取額度結果內已達門檻之視窗; 預設只看全帳號視窗(scope為空), 單一模型之視窗(如Fable)不計
@@ -32,9 +35,10 @@ function getUsedMax(q, includeScoped) {
 }
 
 
-//getQuota, 查詢函數拋錯視同查詢失敗; 回傳之帳號須為所問者(額度查詢之單一擁有者, rotateClaude與listClaude共用)
+//getQuota, 查詢函數拋錯視同查詢失敗; 回傳之帳號須為所問者(額度查詢之單一擁有者, 各函數經askActive與askSlot使用)
 async function getQuota(fun, email, opt) {
-    try {
+    //核對亦在內: 讀取回傳物件之欄位即拋錯者同為查詢失敗
+    let r = await pm2resolve(async () => {
         let q = await fun(email, opt)
         if (!isobj(q)) {
             return { ok: false, errorType: 'invalid-result' }
@@ -43,10 +47,18 @@ async function getQuota(fun, email, opt) {
             return { ok: false, errorType: 'account-mismatch' }
         }
         return q
-    }
-    catch (err) {
-        return { ok: false, errorType: 'exception' }
-    }
+    })()
+    return r.state === 'success' ? r.msg : { ok: false, errorType: 'exception' }
+}
+
+
+//askActive, 查使用中帳號之額度(rotateClaude、listClaude、openClaudeIdle共用): mail為全域設定所記之email, p為getClaudePaths之結果; 設定資料夾為預設者不給configDir
+let askActive = (fun, mail, p) => getQuota(fun, mail, p.relocated ? { configDir: p.configDir } : {})
+
+
+//askSlot, 查沒在使用之槽位(scanSlots之元素)之額度(共用同上): access token已到期或將於60秒內到期者不查, 回傳null; 查詢函數核對者為該槽位所記之email
+async function askSlot(fun, slot, now) {
+    return isExpired(slot.info.expiresAt, now) ? null : getQuota(fun, mailOf(slot), { configDir: slot.slotDir })
 }
 
 
@@ -62,4 +74,4 @@ function pickWindows(q) {
 }
 
 
-export { getBlocked, getUntil, getUsedMax, getQuota, pickWindows }
+export { getBlocked, getUntil, getUsedMax, askActive, askSlot, pickWindows }

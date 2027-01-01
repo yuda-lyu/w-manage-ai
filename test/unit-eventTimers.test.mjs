@@ -396,8 +396,10 @@ describe('unit-eventTimers', function() {
         let port = await getFreePort()
         let script = path.join(fx.root, 'noPidHub.mjs')
         let fpPid = path.join(fx.root, 'child-pid')
+        let fpReady = path.join(fx.root, 'child-ready')
         fs.writeFileSync(script, [
             `import fs from 'fs'`,
+            `import net from 'net'`,
             `import WPubsubServer from 'w-pubsub/src/WPubsubServer.mjs'`,
             `import { getEventPaths, prepareEventToken } from ${JSON.stringify(new URL('../src/eventCommon.mjs', import.meta.url).href)}`,
             `fs.writeFileSync(${JSON.stringify(fpPid)}, String(process.pid))`,
@@ -405,14 +407,33 @@ describe('unit-eventTimers', function() {
             `let tk = prepareEventToken(paths)`,
             `tk.save()`,
             `new WPubsubServer({ port: ${port}, host: '127.0.0.1', storage: paths.dbDir, tokens: [tk.token] })`,
-            `setTimeout(() => process.exit(0), 20000)`,
+            `let t = setInterval(() => {`,
+            `    let s = net.connect(${port}, '127.0.0.1', () => {`,
+            `        clearInterval(t)`,
+            `        s.destroy()`,
+            `        fs.writeFileSync(${JSON.stringify(fpReady)}, '1')`,
+            `    })`,
+            `    s.on('error', () => {})`,
+            `}, 50)`,
+            `setTimeout(() => process.exit(0), 90000)`,
         ].join('\n'))
+        //時限60秒不實等(作法同下一案): 子行程自己連得上後又滿3輪才把時刻推過時限, 其間至少探測過2次; 子行程起動之快慢不影響結果
+        let skew = 0
+        let turns = 0
+        let nowOrig = stub(Date, 'now', () => nowOrig() + skew)
+        let orig = stub(globalThis, 'setTimeout', (fn, ms, ...args) => {
+            if (ms === 250 && fs.existsSync(fpReady) && ++turns >= 3) {
+                skew = 60000
+            }
+            return orig(fn, ms, ...args)
+        })
         let r = null
         let pid = 0
         try {
-            r = await ensureEventHub({ port, eventRoot: fx.eventRoot, hubScript: script, timeoutMs: 6000 })
+            r = await ensureEventHub({ port, eventRoot: fx.eventRoot, hubScript: script, timeoutMs: 60000 })
         }
         finally {
+            restore()
             pid = Number(fs.readFileSync(fpPid, 'utf8'))
             process.kill(pid)
             await waitFor(() => !isPidAlive(pid), 15000, '所起之行程結束')

@@ -8,17 +8,18 @@
 
 | 檔 | 內容 | 條號或節 |
 |---|---|---|
-| `rulebook.md`(本檔) | R1～R20 之總表(R1、R4、R5、R8 只在此表)、測試之跑法、單一擁有者、破壞性變更紀錄 | 〈Claude 多帳號〉之總表、〈測試之跑法〉、〈單一擁有者〉、〈破壞性變更紀錄〉 |
+| `rulebook.md`(本檔) | R1～R23 之總表(R1、R4、R5、R8 只在此表)、R23 相對路徑於呼叫當時定案、測試之跑法、單一擁有者、破壞性變更紀錄 | 〈Claude 多帳號〉之總表、R23、〈測試之跑法〉、〈單一擁有者〉、〈破壞性變更紀錄〉 |
 | `rulebook_switch.md` | R2 帳號類目錄鎖(取得、接手殘留、持有核對、釋放);R3 切換之次序、還原與補寫;R11 切換步驟日誌;R12 切換後之提示;R14 外部切換偵測與槽位可能過期 | R2、R3、R11、R12、R14 |
-| `rulebook_owner.md` | R16 使用中憑證之認定與未完成切換之標記(`_switching-<雜湊>.json`);R17 槽位內之檔毀損(`readSlot`、`scanSlots`) | R16、R17 |
+| `rulebook_owner.md` | R16 使用中憑證之認定與未完成切換之標記(`_switching-<雜湊>.json`);R17 槽位內之檔毀損(`readSlot`、`scanSlots`);R22 使用中之兩份檔須為同一時刻者(`readLive`) | R16、R17、R22 |
 | `rulebook_keep.md` | R18 維持各帳號之登入(`keepClaude`、槽位鎖、換新與中斷後之復原) | R18 |
 | `rulebook_live.md` | R19 使用中之登入之認定、比較與存回(`identifyLive`、`compareCred`、`settleLive`、帳號之名稱、寫入槽位之次序) | R19 |
 | `rulebook_rotate.md` | R6 自動輪換(門檻、已達門檻帳本);R7 定時輪換以事件可觀察;R9 一台一個監看者;R10 開機常駐監看(選配);R20 每月贈送之 API 額度 | R20、R6、R7、R9、R10 |
+| `rulebook_idle.md` | R21 借用沒在使用之帳號(`openClaudeIdle`、`restoreClaudeSession`、借用登記與其間之保護) | R21 |
 | `rulebook_event.md` | R13 本機事件通知(中樞、發布、接收、Stop hook、對象名與鎖、盤點表);R15 事件類讀檔分三種狀態 | R13、R15 |
 
 ## Claude 多帳號
 
-本節之 R2、R3、R6、R7、R9～R20 已分冊,所在之檔見〈分冊索引〉.
+本節之 R2、R3、R6、R7、R9～R22 已分冊,所在之檔見〈分冊索引〉.
 
 | 規則 | 內容 | 盤點 |
 |---|---|---|
@@ -42,6 +43,32 @@
 | R18 維持各帳號之登入 | 見下〈R18〉 | `src/claudeKeep.mjs`、`src/execTree.mjs`、`src/cliKeep.mjs`、`src/claudeStore.mjs`(槽位鎖、判準)、`src/claudeLoop.mjs`;`test/unit-claudeKeep.test.mjs`、`test/unit-cliKeep.test.mjs` |
 | R19 使用中之登入之認定、比較與存回 | 見下〈R19〉 | `src/claudeSlots.mjs`(帳號之名稱)、`src/claudeLiveOwner.mjs`、`src/claudeStore.mjs`(比較、槽位之寫入)、`src/claudeAccounts.mjs`、`src/claudeKeep.mjs`、`src/claudeRotate.mjs`;`test/unit-claudeSlots.test.mjs`、`test/unit-slotWrite.test.mjs`、`test/unit-claudeLivePaths.test.mjs`、`test/unit-claudeLiveOwner.test.mjs`、`test/unit-claudeKeep.test.mjs` |
 | R20 每月贈送之 API 額度 | 見下〈R20〉 | `src/claudeCredit.mjs`、`src/cliCredit.mjs`、`src/cliList.mjs`、`src/claudeAccounts.mjs`(`listClaude`);`test/unit-claudeCredit.test.mjs`、`test/unit-cliCredit.test.mjs` |
+| R21 借用:不切換而讓單次行程使用另一帳號 | 見下〈R21〉 | `src/claudeIdle.mjs`、`src/claudeBorrow.mjs`、`src/claudeQuota.mjs`(`askActive`、`askSlot`)與各寫入槽位之函數;`test/unit-claudeIdle.test.mjs`、`test/unit-claudeBorrow.test.mjs` |
+| R22 使用中之兩份檔須為同一時刻者 | 見下〈R22〉 | `src/claudeOwner.mjs`(`readLive`、`readBoth`);`test/unit-claudeLiveRead.test.mjs` |
+| R23 相對路徑於呼叫當時定案 | 見下〈R23〉 | `src/claudePaths.mjs`(`getClaudePaths`、`toExePath`)、`src/claudeSwitchLog.mjs`(`readSwitchLogOpt`)、`src/cliCommon.mjs`(`makeEmit`)、`src/eventCommon.mjs`(`getEventPaths`)、`src/eventHub.mjs`、`src/eventHook.mjs`;`test/unit-latePath.test.mjs` |
+
+### R23 相對路徑於呼叫當時定案
+
+- **規則**:使用端所給之路徑,於檢測之後、第一次等待之前以 `path.resolve` 轉為絕對路徑;其後才使用者(鎖、日誌、子行程、常駐之每次執行、回傳之方法)一律用轉換後者.理由:呼叫之後使用端(或同行程之他段程式)切換工作目錄者,相對路徑即指向別處:日誌寫到別的資料夾,或執行到別的資料夾內同名之執行檔.絕對路徑者行為不變;錯誤訊息不回顯路徑.
+- **執行檔**(`toExePath`):含路徑者才轉;不含路徑之指令名(如 `claude`)由系統依 PATH 尋找,轉了反而找不到.
+- **寫入設定而日後於他處執行者**(Stop hook 之命令):寫入前轉,且檢測轉換後之字串(工作目錄本身可能含不允許之字元).
+- **站點全集**(收路徑之入口;全套件掃描之候選逐一判讀,2027-01-01):
+
+| 站點 | 收入之鍵 | 狀態 |
+|---|---|---|
+| `readSwitchLogOpt`:`captureClaude`、`listClaude`、`switchClaude`、`rotateClaude`、`startRotateClaude`、`keepClaude`、常駐之維持登入、`openClaudeIdle` | `switchLog`、`claudeExe` | 已套 |
+| `loginClaude`、`keepOnce` | `claudeExe`(經 `resolveClaudeExe` 之結果) | 已套 |
+| `getClaudePaths`:帳號類全部函數,皆於第一次等待之前呼叫 | `configDir`、`globalConfigPath`、`slotsRoot` | 已套 |
+| `getEventPaths`:事件類全部函數,皆於第一次等待之前呼叫 | `eventRoot` | 已套 |
+| `ensureEventHub` | `hubScript` | 已套 |
+| `getEventHookConfig` | `eventRoot`、`owner` | 已套 |
+| `makeEmit`(`claudeRotate.mjs --log`) | `logPath` | 已套 |
+| `claudeAutostart.mjs --xml` | 檔名 | 已套(檢測後隨即寫檔,其間沒有等待) |
+| `startRotateClaude` 之 `logPath` | 只記入監看者登錄供顯示 | 刻意不套:本函數不寫該檔,記使用端原字串 |
+| `getEventHookConfig` 之 `nodePath`、`scriptPath` | 寫入命令 | 刻意不套:介面規定為絕對路徑 |
+
+- **盤點**:`git grep --untracked -n -E "toExePath\(|path\.resolve\(" -- src`(`toExePath` 之呼叫 3:`loginClaude`、`keepOnce`、`readSwitchLogOpt`);新增收路徑之鍵者加入上表,並於 `test/unit-latePath.test.mjs` 加一案.
+- **測試**:`test/unit-latePath.test.mjs`:每案起一個子行程,於甲夾以相對路徑呼叫後**立即**切換到乙夾,斷言結果寫入甲夾、執行甲夾之執行檔,乙夾逐檔不變;不在測試行程內切換工作目錄.
 
 ## 測試之跑法(晚於 1.0.16)
 
@@ -74,7 +101,10 @@
 | 槽位鎖、其等候上限、未完成換新之紀錄與中斷後之復原 | `src/claudeSlotsLock.mjs` |
 | 使用中之登入已被清空者之處置文字、等候停止之說明、停止訊號之接收 | `src/cliCommon.mjs` |
 | 起外部程式並確認整棵行程樹結束 | `src/execTree.mjs` |
-| 額度查詢與狀態(`ok`/`expired`/`error`) | `src/claudeQuota.mjs`;列表帶額度於 `src/claudeAccounts.mjs` 之 `listClaude` |
+| 額度查詢(使用中帳號 `askActive`、槽位 `askSlot`)、已用百分比之算法與狀態(`ok`/`expired`/`error`) | `src/claudeQuota.mjs`;列表帶額度於 `src/claudeAccounts.mjs` 之 `listClaude` |
+| 借用登記(存活之判定、建立、釋放、清除)與借用中之拒絕訊息 | `src/claudeBorrow.mjs` |
+| 借用之判定與挑選、所交出之環境與引數、對話紀錄之移回 | `src/claudeIdle.mjs` |
+| 使用端所給執行檔與切換日誌之絕對路徑 | `src/claudePaths.mjs`(`toExePath`)、`src/claudeSwitchLog.mjs`(`readSwitchLogOpt`) |
 | 命令列之離開碼、log 輪替、旗標解析、時間格式 | `src/cliCommon.mjs` |
 | 工作排程 XML 與 schtasks 輸出解析 | `src/claudeAutostart.mjs` |
 | 事件通知之常數(埠、主題、上限、離開碼)、路徑配置、對象名與事件檢測、中樞 token、`EventError` | `src/eventCommon.mjs` |
@@ -92,6 +122,10 @@
 | 事件類命令列之旗標解析、用法說明與離開碼對應 | `src/cliEvent.mjs`(離開碼值本身為 `src/eventCommon.mjs` 之 `EVENT_EXIT`) |
 
 ## 破壞性變更紀錄
+
+### 晚於 1.0.28
+
+逐項見 README〈Breaking changes〉之 After 1.0.28:新增 `openClaudeIdle`、`restoreClaudeSession` 與其間之保護(`ACCOUNT_BORROWED`、候選之 `borrowed`、`listClaude` 之 `borrowed`);使用中之兩份檔於讀取期間一再變動者拒絕;相對路徑於呼叫當時定案;`getEventHookConfig` 之 `eventRoot` 轉絕對後才檢測與寫入.沒有任何借用登記時,各函數之結果與改前相同.
 
 ### 晚於 1.0.27
 

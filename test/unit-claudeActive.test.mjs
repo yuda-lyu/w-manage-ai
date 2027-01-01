@@ -233,9 +233,13 @@ describe('unit-claudeActive', function() {
 
     it('claudeRotate判斷之後候選槽位才被標記可能過期: 改試下一個, 不以錯誤結束', async () => {
         let mark = () => fs.writeFileSync(path.join(fx.opt.slotsRoot, 'b@x.com', 'meta.json'), JSON.stringify({ email: 'b@x.com', stale: true }))
+        let n = 0
         let funGetQuota = fx.quota({
             a: [win(100)],
             b: () => {
+                if (n++ > 3) {
+                    throw new Error('asked too many times') //被拒之候選一再被重選者於此停下, 由次數之斷言轉紅, 不致無窮重試
+                }
                 mark()
                 return { ok: true, windows: [win(1)] }
             },
@@ -245,6 +249,7 @@ describe('unit-claudeActive', function() {
         assert.strictEqual(r.action, 'switched', JSON.stringify(r))
         assert.strictEqual(r.to, 'c@x.com')
         assert.strictEqual(fx.liveUuid(), 'uuid-c')
+        assert.strictEqual(n, 1, '被拒之候選不再重選')
     })
 
     it('claudeSwitch於鎖內以重讀之目標槽位寫入(鎖外讀取後claudeLogin改寫者以新內容為準)', async () => {

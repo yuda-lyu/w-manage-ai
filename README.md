@@ -16,6 +16,7 @@ A tool for managing multiple AI subscription accounts: login, switching, and aut
 ## 何時用 / 不適用
 - 適用:同一台電腦有多個 Claude 訂閱帳號,要預先登入各帳號並存成槽位,之後一行指令切換 Claude Code(含 VS Code 外掛)使用中之帳號.
 - 適用:要在使用中帳號之額度(5 小時、7 天視窗)用盡時,自動換到清單中下一個仍有額度之帳號(單次檢查供排程呼叫,或常駐定時檢查);預設門檻 99.5%,不給 `emails` 即取全部槽位.
+- 適用:要不切換使用中之帳號,讓單次之 `claude -p` 改用另一個沒在使用之帳號(如先用掉其他帳號快重置之額度;`openClaudeIdle`,見〈借用另一帳號執行一次〉).
 - 適用:要讓每個已存之帳號(含平時沒在使用者)隨時可切換、可查額度:定時維持各帳號之登入(`claudeKeep.mjs`、`keepClaude`;常駐之自動輪換已順帶執行,見〈維持各帳號之登入〉).
 - 適用:要查目前使用中之帳號與各槽位之登入期限、各帳號可否切換(`switchable`)與額度,而不印出任何權杖.
 - 適用:要知道各帳號每月贈送之 API 額度大約還剩多少、何時重置(由使用者所見之餘額與其後記下之花費推算,不連網,見〈每月贈送之 API 額度〉).
@@ -43,6 +44,8 @@ A tool for managing multiple AI subscription accounts: login, switching, and aut
 | WManageAi.keepClaude | [opt], [opt.claudeExe], [opt.funGetQuota], [opt.switchLog] | 維持本機已存之每個Claude帳號之登入有效: 執行一次即返回, 供排程或迴圈呼叫(建議每10分鐘一次); startRotateClaude已順帶執行, 不必另行呼叫 |
 | WManageAi.rotateClaude | [opt], [opt.emails], [opt.threshold], [opt.includeScoped], [opt.funGetQuota], [opt.switchLog], [opt.claudeExe] | 檢查使用中帳號之額度, 達門檻即切換至清單中下一個可用之帳號; 執行一次即返回, 供排程呼叫; 要常駐定時檢查用startRotateClaude |
 | WManageAi.startRotateClaude | [opt], [opt.intervalMs], [opt.onResult], [opt.onKeep], [opt.claudeExe], [opt.onTrace], [opt.stopAfterSwitch], [opt.singleton], [opt.stopPollMs], [opt.logPath] | 常駐定時檢查並依額度自動輪換帳號: 啟動後立即檢查一次, 其後於每次檢查結束後隔intervalMs再檢查(不重疊); 每次檢查同rotateClaude |
+| WManageAi.openClaudeIdle | [opt], [opt.minUsed], [opt.maxActiveUsed], [opt.maxRuns], [opt.settings], [opt.funGetQuota], [opt.switchLog] | 不切換使用中之帳號, 借另一個沒在使用之帳號供單次之Claude Code行程使用: 挑選帳號, 登記為本行程借用中, 交出該次行程之環境變數與引數. 本函數不執行Claude Code, 由使用端以所交出者執行, 結束後呼叫close |
+| WManageAi.restoreClaudeSession | sessionId, [opt] | 把借用另一帳號執行(見openClaudeIdle)之對話紀錄, 自各槽位移回使用中之設定資料夾, 使其可由使用中帳號續接; 供該次途中被終止而未呼叫close者補救 |
 | WManageAi.getWatchClaude | [opt] | 取得本機現存且存活之監看者登錄(即以singleton啟動之startRotateClaude, 如claudeRotate.mjs --interval) |
 | WManageAi.stopWatchClaude | [opt], [opt.timeoutMs], [opt.pollMs], [opt.onTrace] | 請現存之監看者自行停止, 並等它結束(不以殺行程停止: 殺在切換中途會使憑證與oauthAccount不一致) |
 | WManageAi.setClaudeCredit | email, credit, credit.amount, credit.remaining, credit.resetAt, [credit.seenAt], [credit.timeZone], [opt] | 記下一個Claude帳號每月贈送之API額度: 使用者以該帳號登入Console(platform.claude.com)後, 於Billing頁所見之總額、剩餘與重置時刻 |
@@ -121,14 +124,14 @@ access token 約 8 小時到期,沒在使用之帳號無人換新,其後查不�
 | 使用中 | 尚無槽位(槽位夾為空或只剩 `meta.json` 者同);槽位內之檔讀不到,或有憑證而沒有可用之帳號資訊 | 備份使用中之憑證,不代為建立或重建槽位(`no-slot`,須自行收錄;`unreadable`,須以 `claudeLogin` 重新登入該帳號).槽位根目錄尚不存在者不備份 |
 | 沒在使用 | access token 尚未到期 | 不動(`valid`) |
 | 沒在使用 | access token 已到期(剩 60 秒以下)而登入未過期,含標記「可能過期」者 | 以其槽位為 `CLAUDE_CONFIG_DIR` 執行 `claude mcp list`,由 Claude Code 自行換新(`renewed`,標記一併清除) |
-| 沒在使用 | 另一設定資料夾正在使用,或使用中之兩份檔尚不屬同一帳號 | 不換新(`in-use`):同一份登入只可由一處換新,否則另一處之權杖作廢 |
+| 沒在使用 | 另一設定資料夾正在使用,使用中之兩份檔尚不屬同一帳號,或正由另一行程借用(見〈借用另一帳號執行一次〉) | 不換新(`in-use`):同一份登入只可由一處換新,否則另一處之權杖作廢 |
 | 皆有 | 登入已過期,或槽位換新被拒而憑證遭 Claude Code 清空 | `relogin`,不再嘗試,**須由使用者重新登入** |
 | 沒在使用 | access token 已到期,而另一槽位存有同一份登入(該槽位之 `.claude.json` 或 `meta.json` 讀不到者亦同) | 不換新(`failed`):換新其一即使另一作廢 |
 | 皆有 | 網路不通、逾時、槽位寫不進去等 | `failed`,原有憑證不變,下次再試 |
 | 皆有 | 槽位正由另一行程換新或寫入 | 本次略過(`busy`) |
 | 沒在使用 | 槽位內之檔讀不到,或有憑證而沒有可用之帳號資訊(`.claude.json` 之 `oauthAccount` 不存在,或其 `emailAddress` 不是 email) | 本次略過(`unreadable`) |
 
-- **使用中之登入之處置**:維持、切換、自動輪換、收錄四種操作依同一次序,由同一組函數判定,只有第四步各異:①認定使用中之登入屬於哪個帳號(見下〈權杖屬於哪個帳號之查詢〉),不因哪一份較新而略過;②與該帳號之槽位比較新舊;③存回該槽位,或於沒有槽位、槽位讀不到時備份;④其後才判定目標可否切換、更正全域設定、拒絕或回報.故收錄,以及切換於取得鎖之後,雖被拒絕,只要已認定所屬,使用中之登入皆已保住,訊息或警告寫明存於何處.切換之目標有下列四種情形者不在此列:沒有槽位、槽位之憑證無效、登入已過期、槽位讀不到;取得鎖之前即拒絕,不動任何檔,使用中之登入未存回亦未備份.
+- **使用中之登入之處置**:維持、切換、自動輪換、收錄四種操作依同一次序,由同一組函數判定,只有第四步各異:①認定使用中之登入屬於哪個帳號(見下〈權杖屬於哪個帳號之查詢〉),不因哪一份較新而略過;②與該帳號之槽位比較新舊;③存回該槽位,或於沒有槽位、槽位讀不到時備份;④其後才判定目標可否切換、更正全域設定、拒絕或回報.故收錄,以及切換於取得鎖之後,雖被拒絕,只要已認定所屬,使用中之登入皆已保住,訊息或警告寫明存於何處.切換之目標有下列五種情形者不在此列:沒有槽位、槽位之憑證無效、登入已過期、槽位讀不到、正由另一行程借用(見〈借用另一帳號執行一次〉);取得 Claude Code 之鎖之前即拒絕,不動任何檔,使用中之登入未存回亦未備份.
 - **帳號之名稱**(登入、維持、切換、自動輪換、收錄、列表、`getActiveClaude` 共用):帳號識別(`accountUuid`)相同即同一帳號;已有槽位者,名稱一律為槽位夾名,帳號之 email 其後改過者亦同:存回原有之槽位,不另建槽位、不改夾名,尚無槽位者才以全域設定之 email 為名.任一方沒有帳號識別者以 email 比對(槽位所記者或夾名).切換之目標、`expectFrom` 與輪換之 `emails` 可給槽位夾名或現在之 email:先比對夾名,比不到而恰有一個槽位記有該 email,或該 email 即全域設定所記者,對到該帳號之槽位.同一帳號有數個槽位者(舊版於帳號改 email 後另建),輪換只算一個帳號.
 - **可作帳號名稱之 email**:名稱即資料夾名,故 email 含控制字元或格式字元(零寬、雙向控制等看不出之字元)、以點結尾,或其第一個點之前為 Windows 保留之裝置名(如 `con.a@example.com`、`nul.b@example.com`;不分大小寫、不分平台)者不可用,登入與指定帳號時拒收.既有槽位夾名如此者內容不動:列表照列而 `unreadable` 為 `folder name`(`claudeList.mjs` 標 `[名稱不合規則]`),不可切換、不換新,其餘帳號不受影響.使用中者為此種帳號時,仍可以 `claudeSwitch` 切換到其他帳號(先備份其登入並警告;要再使用它,於 Claude Code 登入),收錄與自動切換則拒絕並說明.帳號之 email 其後已改為合規則而只有夾名不合者,登入、收錄或切換時另建以現在之 email 為名之槽位,原夾不動.
 - **比較新舊**:登入期限相差在 1 分鐘以內者為同一次登入(換新不延長登入),以 access token 之到期時刻較晚者為新.不是同一次登入者,槽位之登入期限晚逾 1 天,或較晚而其 access token 亦較晚到期,為槽位較新.槽位較新者一律不寫;為較新之登入而即將切往別處(切換、自動輪換)者,先備份使用中之憑證並警告存於何處,因其後使用中之檔即被覆寫.任一份沒有登入期限者,亦以 access token 之到期時刻較晚者為新,惟無從確認是否同一次登入:槽位較早者寫入,之前先備份槽位原有者;槽位較晚者不寫,改備份使用中之憑證並警告.分不出孰新者(到期時刻相同而內容不同等),維持登入不動使用中帳號自己之槽位,切換與收錄則寫入並先備份槽位原有者;所屬為另一帳號而其槽位沒有到期時刻者視為槽位較新,不寫而備份使用中之憑證.
@@ -147,6 +150,38 @@ access token 約 8 小時到期,沒在使用之帳號無人換新,其後查不�
 - **備份**:換新被拒、換得之內容毀損或屬他帳號者,換新前(或所換得)之原文存於 `<槽位根>/_backup/renew-credentials.json.<時間>.bak`;使用中者存回時蓋掉之另一次登入(含無從確認是否同一次者)存為 `kept-credentials.json.<時間>.bak`;使用中之登入未存回槽位而須另留一份者(所屬帳號沒有槽位、槽位讀不到、認不出所屬,或見上〈比較新舊〉),維持與收錄將使用中之憑證存為 `kept-live-credentials.json.<時間>.bak`,切換者存為 `credentials.json.<時間>.bak`(認不出所屬而拒絕者同前).各檔名留 5 份.憑證之各種備份(含切換與收錄所留者)皆適用:既有備份與新存者為同一次登入(登入期限完全相同)而較舊或相同者,由新者取代,換新多次亦只占一份;既有者較新則兩份皆留.憑證沒有登入期限者無從認定是否同一次登入,每次換新各占一份,逾 5 份即刪去較早者.備份含權杖,請勿外傳.
 - **認不出使用中帳號**(有憑證而全域設定沒有帳號,且憑證無從辨認):先備份使用中之憑證,再於 `reason` 或 `warnings` 寫明備份之檔名與處置,切換與收錄拒絕時之訊息亦同.先以 `claudeLogin` 登入該帳號,使其槽位自有一份登入,再於 Claude Code 登入:後者會蓋掉使用中之登入.維持登入以 `accounts` 內 `state` 為 `unknown` 之一列回報(全域設定沒有帳號者,`email` 為空字串且列於最前),其餘帳號照常,執行一次之離開碼為 `1`.查得之帳號尚無槽位,而其 email 恰為另一帳號之槽位夾名者(後者之 email 已改),不得混為同一帳號,亦依此處置.憑證又沒有登入期限可與各槽位相較者,換新任一槽位皆可能使使用中者作廢,故其餘帳號照常列出而一律不換新(原應換新者為 `in-use`).使用中之檔讀不到,或前一次切換未完成時,整次不動作並說明(`error` 或 `switch-incomplete`).
 - **已知限制**:憑證自帶帳號識別而與全域設定所記者不同時,維持登入不存回、不備份亦不換新這兩個帳號(`in-use`):同一狀態也出現於登入進行到一半之時.Claude Code 目前所寫之憑證不帶帳號識別,故只會見於以其他方式產生之憑證檔;以 `claudeSwitch` 切換一次即存回並更正.
+
+### 借用另一帳號執行一次
+`openClaudeIdle` 不切換使用中之帳號,只讓單次之 `claude -p` 使用另一個沒在使用之帳號;使用中帳號與已開啟之 session 皆不變.常見用途:另一帳號之額度即將重置而尚有剩餘者先用掉;剛換下而快用盡者用盡.本套件只挑選帳號、登記「借用中」並交出該次行程之環境變數與引數,不執行 Claude Code,不複製憑證.範例(與 w-dispatch-ai 之 `dispatchClaude` 並用,借到就用,額度用盡則以使用中之帳號續接)見〈程式〉.
+
+- **挑選**:可切換過去(同 `listClaude` 之 `switchable`)而沒有其他設定資料夾正在使用之帳號中,取已用百分比最高而未用盡者;已用百分比之算法同自動輪換(全帳號視窗中最高者,單一模型之視窗不計).
+
+| 選項 | 預設 | 說明 |
+| --- | --- | --- |
+| `minUsed` | `0` | 所借帳號至少須已用之百分比;給 `95` 為只用快用盡者 |
+| `maxActiveUsed` | `90` | 使用中帳號已用達此百分比者不借:其即將換帳號,所借者可能正是要換過去者 |
+| `maxRuns` | 剩餘百分比進位,至少 1 | 同一帳號同時借用之上限(跨行程合計) |
+| `settings` | `[]` | 另要併入之設定物件陣列,只取各物件之 `hooks` |
+
+- **沒借到**:resolve 為 `{ ok: false, reason }`,不算錯誤,照原有方式以使用中之帳號執行即可.選項無效、檔案讀不到、等不到槽位鎖者 reject.
+
+| `reason` | 意義 |
+| --- | --- |
+| `watching` | 本機有自動切換之監看者:執行期間可能切換到所借之帳號 |
+| `switch-incomplete` | 前一次切換未完成 |
+| `active-unknown` | 沒有使用中之帳號、查不到其額度,或判定期間一再改變 |
+| `none` | 沒有其他可借之帳號(未登入、登入已過期、可能過期、讀不到等) |
+| `active-high` | 使用中帳號已用達 `maxActiveUsed` |
+| `empty` | 其他帳號皆已用盡 |
+| `idle-unknown` | 未用盡者皆查不到額度;access token 已到期者亦屬此(不代為換新,定時執行維持登入者不致如此) |
+| `not-near` | 查得到者皆未達 `minUsed` |
+| `busy` | 符合者之借用數皆已達 `maxRuns` |
+
+- **借用期間之保護**:同一份登入分在兩處使用者,換新其一即使另一作廢而須重新登入,故借用中之帳號不可切換過去(`ACCOUNT_BORROWED`)、不列為自動輪換之候選、維持登入不換新它(`in-use`)、登入該帳號者不存入其槽位;`listClaude` 之該列帶 `borrowed: true`,`claudeList.mjs` 標 `[借用中]`.使用中帳號切換到第三個帳號不受影響.
+- **登記**:存於 `<槽位根>/_borrow/`,只有行程代號、時刻與槽位名,沒有權杖.隨 `close` 釋放;借用之行程結束(含被強制結束)者自動失效,不須清理.**故呼叫 `openClaudeIdle` 之行程須活到該次 Claude Code 結束**,不可借了就結束而讓 Claude Code 獨自執行.
+- **該次行程所見之設定**:設定資料夾為該帳號之槽位,故沒有使用端之全域設定與記憶.交出之引數帶入家目錄(其 `CLAUDE.md` 與技能)與全域設定檔之 `hooks`;全域設定之其餘各項(權限、環境變數、模型等)不帶入,須自行以引數給予.另已給 `--settings` 者,改由 `settings` 併入,不要給兩個 `--settings`.
+- **對話紀錄**:寫在槽位內,`close({ sessionId })` 移回使用中之設定資料夾後才可由使用中之帳號續接(`--resume`,並加 `--allow-account-switch`).借用之行程被強制結束而未移回者,於該次 Claude Code 結束後以 `restoreClaudeSession(sessionId)` 移回.兩者皆回傳 `{ moved, left }`:目標已有同名而內容不同者不覆寫,留在槽位並計入 `left`.
+- **遮去帳號名稱**:`env` 與 `args` 之路徑含帳號之 email 與使用者名稱,寫入紀錄檔或顯示之前須遮去.
 
 ### 切換後已開啟之 session
 整台換帳號(手動或自動輪換)後,已開啟之 session 能否接續取決於環境變數 `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG`(2026-12-18 實測):
@@ -187,6 +222,8 @@ access token 約 8 小時到期,沒在使用之帳號無人換新,其後查不�
 | 認不出使用中之憑證屬於哪個帳號(憑證自帶之帳號識別與各槽位、全域設定皆不符,或全域設定沒有帳號而又查不到) | 皆未動,使用中之憑證已先備份;訊息同上而不含槽位名(`claudeCapture`、`claudeKeep` 亦同此訊息) | 先以 `claudeLogin` 登入該帳號,使其槽位自有一份登入,再於 Claude Code 登入或切換 |
 | 目標帳號沒有槽位(槽位夾為空或只剩 `meta.json` 者同)、槽位之憑證無效,或登入已過期(訊息為 `target account not found in slots: …`、`target slot has invalid credentials: …`、`target login has expired: …`) | 皆未動,槽位亦未動;取得鎖之前即拒絕,使用中之登入未存回亦未備份(目標槽位讀不到者同,見上) | 訊息指名須登入之帳號:執行 `node claudeLogin.mjs <帳號>` 後再切換.不要改於 Claude Code 執行 `/login`,該動作會蓋掉使用中之登入 |
 | 目標槽位標記「可能過期」,或本次應標記而寫不進去 | 皆未動,使用中之登入已存回所屬帳號之槽位(沒有槽位者已備份);錯誤之 `code` 為 `SLOT_STALE`.使用中之登入屬於另一帳號者,`warnings` 指名兩個帳號與存放處 | 以 `claudeLogin` 重新登入目標帳號 |
+| 目標帳號正由另一行程借用(見〈借用另一帳號執行一次〉) | 皆未動;取得 Claude Code 之鎖之前即拒絕,使用中之登入未存回亦未備份.錯誤之 `code` 為 `ACCOUNT_BORROWED`(`rotateClaude` 不列它為候選;`loginClaude` 登入該帳號者亦以此拒絕,該次登入留在 `staging` 所指之暫存資料夾) | 借用之行程結束後再切換(登入者再登入一次) |
+| 使用中之兩份檔於讀取期間一再變動(訊息為 `the live credentials keep changing, please try again later`) | 皆未動 | 通常為登入或切換正在進行,稍候再執行 |
 | 收錄時查得使用中之憑證屬於另一帳號,或其權杖與另一帳號之槽位所存者相同(不必查) | 皆未動,使用中之憑證已存回實際所屬帳號之槽位(沒有槽位或槽位讀不到者已備份),不存入全域設定所記之帳號;後者之槽位標記「可能過期」;錯誤之 `code` 為 `OWNER_MISMATCH`,訊息指名實際所屬之帳號、存放處與處置 | 以 `claudeSwitch` 切換:切往實際所屬之帳號者繼續使用它(只更正全域設定),或切往要使用之帳號.實際所屬之帳號沒有槽位或槽位讀不到者,以 `claudeLogin` 登入它 |
 
 - **未完成切換之標記**:寫入目標憑證之前,先於槽位根目錄留下 `_switching-<憑證檔路徑之雜湊>.json`(`{ from, to, at, record, wrote: false }`,不含權杖;`record` 為當時使用中帳號紀錄之識別,沒有紀錄或其內容毀損者為空字串;紀錄存在而讀不到者不切換),憑證寫妥後改為 `wrote: true`,其後才寫全域設定,兩份檔皆寫妥或已還原後移除;故停在中途時,之後仍知道目標憑證是否已寫入、使用中憑證屬於哪個帳號.使用中憑證已還原而標記移除不了者,改回 `wrote: false`(其後不會再把使用中憑證認成目標帳號),並於切換日誌註明;自動輪換因而暫停,至下一次手動切換為止.
@@ -315,6 +352,42 @@ await wma.addClaudeCreditUsage('a@x.com', { usd: 1.23 }) //查不到金額者給
 let cs = await wma.listClaudeCredits()
 // => [{ email: 'a@x.com', amount: 200, remaining: 119.52, usedPercent: 40.24, resetAt: '2027-01-20T01:30:00.000Z', seenAt: '…', unknown: 0, empty: false, estimated: true }]
 await wma.removeClaudeCredit('a@x.com') // => { email: 'a@x.com', removed: true }
+```
+
+不切換使用中之帳號,借另一個帳號執行一次(見〈借用另一帳號執行一次〉);與 w-dispatch-ai 並用,借到就用,額度用盡則以使用中之帳號續接:
+
+```js
+import { randomUUID } from 'crypto'
+import wma from 'w-manage-ai'
+import wda from 'w-dispatch-ai'
+
+//run, 執行一次派工: opt同dispatchClaude(extraArgs不含--settings, 另要之hooks由idle.settings給; env不含CLAUDE_CONFIG_DIR與ANTHROPIC_開頭者), idle同openClaudeIdle
+let run = async (prompt, opt = {}, idle = {}) => {
+    let args = opt.extraArgs ?? []
+    let b = await wma.openClaudeIdle(idle)
+    if (!b.ok) { //沒借到: 以使用中之帳號執行
+        return wda.dispatchClaude(prompt, opt)
+    }
+    let id = randomUUID() //自訂對話識別, 移回紀錄與續接皆用它
+    let r = null
+    let c = null
+    try {
+        r = await wda.dispatchClaude(prompt, { ...opt, env: { ...b.env, ...opt.env }, extraArgs: [...args, ...b.args, '--session-id', id] })
+    }
+    finally {
+        c = await b.close({ sessionId: id }) //移回對話紀錄並釋放借用; 須於該次執行結束後
+    }
+    if (r.ok || r.errorType !== 'quota') {
+        return r
+    }
+    //所借帳號之額度用盡: 以使用中之帳號接續同一對話; 沒有紀錄可移回者(尚未開始即用盡)重新執行
+    return c.moved > 0
+        ? wda.dispatchClaude('額度用盡而中斷, 已換另一帳號: 接續原任務做完.', { ...opt, extraArgs: [...args, '--resume', id, '--allow-account-switch'] })
+        : wda.dispatchClaude(prompt, opt)
+}
+
+let r = await run('檢查本專案之測試並列出缺漏', { model: 'sonnet' }, { minUsed: 95 })
+console.log(r.ok)
 ```
 
 測試或改接其他額度來源時,以 `funGetQuota` 注入額度(格式同 w-dispatch-ai 之 `getQuotaClaude`),例如虛擬「使用中帳號已達 100%」以驗證自動切換;以 `onTrace` 觀察每次檢查之事件(`start`、`check`、`result`、`error`、`keep`、`heartbeat`、`wait`、`stop`).
@@ -450,6 +523,13 @@ await hub.stop()
 - 不含 `eventChannel`(MCP channel)與 `eventAutostart`(開機自動啟動中樞),中樞之常駐由使用者自行安排.
 
 ## Breaking changes
+
+After 1.0.28:
+- New: `openClaudeIdle` lends an account that is not in use to a single run of Claude Code, without switching the account in use, and `restoreClaudeSession` moves the transcript of such a run back. Nothing below about lent accounts applies while nobody uses `openClaudeIdle`.
+- While an account is lent, `switchClaude` to it is refused with `code: 'ACCOUNT_BORROWED'`, and so is `loginClaude` for that account (the login stays in `staging`). `rotateClaude` skips it (candidate `state: 'borrowed'`), `keepClaude` does not renew it (`in-use`), its row in `listClaude` has the new key `borrowed: true` with `switchable: false`, and `claudeList.mjs` prints `[借用中]`. An older version does not know about lent accounts: when you update, stop a running watcher first (`node claudeRotate.mjs --stop`) and start it again afterwards.
+- The live credentials and the global config are now read as of one moment: when the credentials change while both are being read, they are read again. When they keep changing, `switchClaude`, `captureClaude`, `rotateClaude`, `listClaude` and `getActiveClaude` reject with `the live credentials keep changing, please try again later`, and `keepClaude` reports it as an error. Before this, a login or renewal by Claude Code at that moment could make them save the credentials of one account to the slot of another.
+- Relative paths are now fixed when the function is called: `switchLog` and `claudeExe` of every function that takes them, `hubScript` of `ensureEventHub`, and `--log` of `claudeRotate.mjs`. They used to be resolved when they were used, so changing the working directory in between sent them to another folder. Nothing changes for absolute paths, or for a command name without a folder such as `claude`.
+- `getEventHookConfig` and `eventHookConfig.mjs`: `eventRoot` (`--event-root`) is written to the hook command as an absolute path, because the hook runs in the folder of whatever project is open. Like `owner`, a relative one is now also refused when the path of the working directory has a character that is not allowed in the hook command.
 
 After 1.0.27:
 - Event targets: a name that Windows reserves for a device (`CON`, `PRN`, `AUX`, `NUL`, `COM0` to `COM9`, `LPT0` to `LPT9`, in any case) is now refused with `EVENT_INVALID` (exit code 2 on the command line) on every platform, by everything that takes a target: sending, `waitEvent`, `streamEvent`, `runHook`, acknowledging, closing and `getEventHookConfig`. Such a name used to be accepted. Use another name on both sides; names that only contain such a word (`my-con`) still work.

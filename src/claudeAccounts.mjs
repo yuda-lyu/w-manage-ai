@@ -12,12 +12,13 @@ import fsReadText from 'wsemi/src/fsReadText.mjs'
 import fsReadJson from 'wsemi/src/fsReadJson.mjs'
 import fsDeleteFolder from 'wsemi/src/fsDeleteFolder.mjs'
 import getQuotaClaude from 'w-dispatch-ai/src/quota/getQuotaClaude.mjs'
-import { getClaudePaths, resolveClaudeExe } from './claudePaths.mjs'
-import { getQuota, pickWindows } from './claudeQuota.mjs'
+import { getClaudePaths, resolveClaudeExe, toExePath } from './claudePaths.mjs'
+import { askActive, askSlot, pickWindows } from './claudeQuota.mjs'
 import { withDirLocks, lockNotes } from './dirLock.mjs'
 import { readJsonFile, writeTextAtomic, removeFile, getCredInfo, isExpired, needsLogin, loginGap, compareCred, normEmail, isMailShape, isEmail, hasProfile, slotDirOf, BAD_NAME, isBlank, isOwnCred, toJson, writeSlot, stringifyLike } from './claudeStore.mjs'
 import { nameOf, profileEmail, scanSlot, scanSlots, credOf, slotUuid, mailOf, isProfileOf, accountOf, targetOf } from './claudeSlots.mjs'
 import { withSlotsLock, settleSlots, hasLeft, SLOTS_WAIT_MS } from './claudeSlotsLock.mjs'
+import { readBorrows, borrowOf, borrowedErr } from './claudeBorrow.mjs'
 import { getSessionHint, readSwitchLogOpt, openSwitchLog, appendSwitchNote, safeEmail, errBrief } from './claudeSwitchLog.mjs'
 import { identityOf, needsDetect, detectSwitch, markLeft, recordSwitch, isStale } from './claudeActive.mjs'
 import { readLive, readMarker, isUnfinished, markerBadErr, markerTexts, writeMarker, removeMarker, findOwner, isGuess } from './claudeOwner.mjs'
@@ -55,12 +56,16 @@ function getLoginEnv(env, staging, platform = process.platform) {
 let LOGIN_WAIT_MS = 120000
 
 
-//saveLogin, 登入取得之憑證存入該帳號之槽位(見claudeSlots之accountOf; 與換新、切換、收錄互斥); 等不到槽位鎖者拋出code為'SLOTS_BUSY'之Error; 存入未完成者拋出之Error皆帶staging(暫存資料夾仍在, 內有該次登入); 回傳{ email: 帳號名稱, slotDir, warnings }
+//saveLogin, 登入取得之憑證存入該帳號之槽位(見claudeSlots之accountOf; 與換新、切換、收錄互斥); 等不到槽位鎖者拋出code為'SLOTS_BUSY'之Error; 該帳號借用中者不寫, 拋出code為'ACCOUNT_BORROWED'之Error; 存入未完成者拋出之Error皆帶staging(暫存資料夾仍在, 內有該次登入); 回傳{ email: 帳號名稱, slotDir, warnings }
 async function saveLogin({ slotsRoot, credText, oauthAccount, staging }, waitMs = LOGIN_WAIT_MS) {
     try {
         let r = await withSlotsLock(slotsRoot, async (chkHeld, notes) => {
             let { email, slot } = accountOf({ oauthAccount }, await scanSlots(slotsRoot))
             let slotDir = slot === null ? slotDirOf(slotsRoot, email) : slot.slotDir
+            let rec = borrowOf(await readBorrows(slotsRoot), slotDir)
+            if (rec !== null) {
+                throw borrowedErr(email, rec, 'so this login was not saved to its slot and is kept in the staging folder', 'run claudeLogin again and delete that folder')
+            }
             //槽位原有者不是該帳號者(夾名為該email而屬另一帳號, 毀損或不知屬誰), 寫入即移走: 先備份. 同一帳號重新登入者, 原有者即為所取代之登入, 不備份; 已被清空而沒有權杖者無可保留
             let old = fsReadJson(path.join(slotDir, '.credentials.json')).success
             let isCleared = isobj(old) && !isestr(old.claudeAiOauth?.refreshToken)
@@ -90,6 +95,7 @@ async function saveLogin({ slotsRoot, credText, oauthAccount, staging }, waitMs 
  * 作法: 以暫存之CLAUDE_CONFIG_DIR執行`claude auth login --claudeai`(互動, 開瀏覽器), 登入完成後自該暫存資料夾取出憑證與帳號資訊存入槽位, 再刪除暫存資料夾
  * 該帳號(accountUuid相同)已有槽位者存回該槽位, 其email其後改過者亦同, 不另建
  * 存入槽位與換新、切換、收錄互斥(槽位鎖, 見claudeSlotsLock), 最多等約120秒; 仍等不到者reject之Error之code為'SLOTS_BUSY', 該次登入留在暫存資料夾(Error帶staging)
+ * 該帳號正由另一行程借用(見openClaudeIdle)者不寫入其槽位, reject之Error之code為'ACCOUNT_BORROWED', 該次登入留在暫存資料夾(Error帶staging)
  * 槽位原有之憑證不是該帳號者(夾名為該email而屬另一帳號, 毀損或無從確認)重寫之前先備份至<slotsRoot>/_backup/replaced-credentials.json.<時間>.bak並警告(與captureClaude共用份數, 只留最近5份), 備份寫不進去即reject而不重寫槽位; 同一帳號重新登入者, 及原有者已被清空而沒有權杖者不備份
  * 登入期間使用中之帳號(opt.configDir與opt.globalConfigPath所指之檔)被改動者警告
  *
@@ -104,7 +110,7 @@ async function loginClaude(opt) {
     let preEmail = rd('email', '', isEmail, 'an email address', `''`)
     let p = getClaudePaths(opt)
     let { slotsRoot } = p
-    let exe = resolveClaudeExe(opt)
+    let exe = toExePath(resolveClaudeExe(opt))
 
     //登入前記下使用中之帳號(opt所指之設定資料夾), 登入後比對(登入應只寫入暫存資料夾, 若使用中之帳號被改動即警告)
     let before = await readLive(p)
@@ -246,6 +252,7 @@ async function noteLeft(p, email, switchLog) {
  * 前一次切換未完成者, 憑證屬於哪個帳號之認定同switchClaude: 屬其目標帳號者存入該帳號之槽位, 不存入全域設定所記之先前帳號; 其他槽位讀不到或格式不合者於warnings註明. 收錄不了結該次切換(標記仍在), 只憑標記或email認定而未能查證者之警告寫明須先切換一次
  * 認不出使用中之憑證屬於誰者, 先備份之(同上之kept-live-credentials.json)再reject, 訊息寫明備份與處置
  * 槽位原有之憑證與所存者不同時, 重寫之前先備份至<slotsRoot>/_backup/replaced-credentials.json.<時間>.bak(與既有備份相同者不重複備份, 只留最近5份); 備份寫不進去即reject而不重寫槽位
+ * 該帳號之槽位正由另一行程借用(見openClaudeIdle)者不覆寫: 改備份使用中之憑證(同上之kept-live-credentials.json), 結果帶slotKept: true並警告; 兩者權杖相同者不必寫, 視為已存
  * 與換新、切換、登入互斥(槽位鎖, 見claudeSlotsLock), 最多等約30秒; 仍等不到者以code為'SLOTS_BUSY'之Error reject, 槽位未動
  *
  * @param {Object} [opt={}] 輸入設定物件, 見getClaudePaths
@@ -310,7 +317,7 @@ async function captureLive({ p, answerOf, chkHeld, switchLog, warnings }) {
     }
     let { named } = who
     warnings.push(...(pending ? skippedNotes(slots) : []))
-    let r = await settleLive({ p, live, who, marker, chkHeld, source: 'capture', make: true, rebuild: true, replacedName: REPLACED, texts: GUESSED_CAPTURE })
+    let r = await settleLive({ p, live, who, marker, chkHeld, borrows: await readBorrows(p.slotsRoot), source: 'capture', make: true, rebuild: true, replacedName: REPLACED, texts: GUESSED_CAPTURE })
     warnings.push(...r.warnings)
 
     //屬另一帳號者拒絕; 未完成之切換而即其目標帳號者, 已存入該帳號之槽位, 不算
@@ -381,6 +388,7 @@ function chkSignedIn(live) {
  * @param {Object} o.who 輸入identifyLive之結果, state為'sure'或'unknown'; 'unknown'者將被覆寫之憑證一律先備份(unconfirmed-credentials.json), 因槽位較新而不寫者改備份使用中之憑證(它可能是另一帳號之最新登入)
  * @param {Object} o.marker 輸入readMarker之結果; 有未完成之切換而只憑標記或email認定者, 兩份憑證皆先備份(見keepGuessed)
  * @param {Function} o.chkHeld 輸入核對所需之鎖仍為自己持有之函數
+ * @param {Array} o.borrows 輸入存活之借用登記(claudeBorrow之readBorrows之結果, 持有槽位鎖後所讀); 所屬槽位借用中者不寫, 權杖相同者視為已存回, 其餘改備份使用中之憑證
  * @param {String} o.source 輸入寫入meta.json之來源
  * @param {Boolean} [o.make=false] 輸入全域設定所記之帳號沒有槽位時是否建立
  * @param {Boolean} [o.rebuild=false] 輸入全域設定所記之帳號其槽位讀不到時是否重建
@@ -388,9 +396,9 @@ function chkSignedIn(live) {
  * @param {Boolean} [o.leaving=false] 輸入其後是否即以另一帳號之憑證覆寫使用中者(切往別處)
  * @param {String} [o.replacedName=''] 輸入槽位原有憑證之備份檔名主幹, 給予者凡與所存者不同即備份; 空字串為依上述規則
  * @param {Object} [o.texts=GUESSED] 輸入只憑標記或email認定時之警告文字
- * @returns {Promise} 回傳Promise, resolve為{ state, how, held, note, asideNote, kept, made, guessed, slotDir, warnings }, state為'saved'(已存回)、'slot-newer'(槽位為較新之登入)、'current'(槽位已有同一次登入之較新憑證, 或視為較新而已備份使用中者)、'no-slot'(沒有槽位, 已備份)或'unreadable'(槽位讀不到, 已備份), how為接於ownerNote之後之說明, held為槽位較新而不寫時其所存者之說法(見HELD, 沒有為''), note為槽位原有憑證無從備份之警告(沒有為''), asideNote為槽位較新而改備份使用中憑證時之警告(沒有為''; 已另以how說明者不必再印), kept為代替存回而備份使用中憑證之檔名主幹(沒有為''), made為是否新建槽位, guessed為是否只憑標記或email認定; reject為Error(備份或寫入失敗)
+ * @returns {Promise} 回傳Promise, resolve為{ state, how, held, note, asideNote, kept, made, guessed, slotDir, warnings }, state為'saved'(已存回)、'slot-newer'(槽位為較新之登入)、'current'(槽位已有同一次登入之較新憑證, 或視為較新、或其帳號借用中〔另帶borrowed: true〕而已備份使用中者)、'no-slot'(沒有槽位, 已備份)或'unreadable'(槽位讀不到, 已備份), how為接於ownerNote之後之說明, held為槽位不寫時其所存者之說法(見HELD, 沒有為''), note為槽位原有憑證無從備份之警告(沒有為''), asideNote為不寫槽位而改備份使用中憑證時之警告(沒有為''; 已另以how說明者不必再印), kept為代替存回而備份使用中憑證之檔名主幹(沒有為''), made為是否新建槽位, guessed為是否只憑標記或email認定; reject為Error(備份或寫入失敗)
  */
-async function settleLive({ p, live, who, marker, chkHeld, source, make = false, rebuild = false, keepName = KEPT_LIVE, leaving = false, replacedName = '', texts = GUESSED }) {
+async function settleLive({ p, live, who, marker, chkHeld, borrows, source, make = false, rebuild = false, keepName = KEPT_LIVE, leaving = false, replacedName = '', texts = GUESSED }) {
     let { slot } = who
     let isNamed = who.email === who.named
     let isUsable = slot !== null || isEmail(who.email) //其email不合現行規則者沒有可用之槽位, 亦不可為其建立
@@ -401,6 +409,10 @@ async function settleLive({ p, live, who, marker, chkHeld, source, make = false,
     let keep = (state, why) => {
         backupCred(p.slotsRoot, keepName, live.cred.text)
         return done(state, `they were kept in the _backup folder of the slots root (${keepName}.<time>.bak), because ${why}`, { kept: keepName })
+    }
+    let aside = (state, held, why) => {
+        let r = keep(state, why)
+        return { ...r, held, asideNote: `the live credentials of ${safeEmail(who.email)} were not saved to its slot; ${r.how}` }
     }
     if (!isUsable) {
         return keep('no-slot', 'its email can not be used as an account name')
@@ -423,8 +435,10 @@ async function settleLive({ p, live, who, marker, chkHeld, source, make = false,
         if (!isUndated && rel !== 'maybe-newer' && who.state !== 'unknown' && !(leaving && rel === 'newer-login')) {
             return done(state, `they were not saved, because ${why}`, { held })
         }
-        let r = keep(state, why)
-        return { ...r, held, asideNote: `the live credentials of ${safeEmail(who.email)} were not saved to its slot; ${r.how}` }
+        return aside(state, held, why)
+    }
+    if (borrowOf(borrows, slotDir) !== null) {
+        return rel === 'same' ? done('saved', SAVED_OTHER) : { ...aside('current', HELD_BORROWED, `the slot of that account holds ${HELD_BORROWED}`), borrowed: true }
     }
 
     let name = replacedName
@@ -447,6 +461,10 @@ let HELD = {
     'newer-login': 'a newer login',
     'maybe-newer': 'credentials that expire later, and it can not be told whether they are of the same login',
 }
+
+
+//HELD_BORROWED, 槽位借用中而不覆寫時, 其所存者之說法
+let HELD_BORROWED = 'credentials that another run is using'
 
 
 //SAVED_OTHER, 已存回所屬帳號之槽位之說明
@@ -674,6 +692,7 @@ let canSwitchTo = (s, now) => slotStateOf(s, now) === 'usable'
  * 使用中之登入已被清空(憑證檔仍在而沒有完整之權杖, 如換新被拒)者, 全域設定所記帳號之列另帶signedOut: true(其餘者無此鍵): 該列之active為false, switchable仍依槽位本身判定, 為true者可直接切換過去, 否則須於Claude Code執行/login; 另帶slotState為其槽位之現況(同keepClaude之slot.state): 'usable'(可切換過去)、'stale'(可能過期, access token到期後由claudeKeep自動試換)、'unreadable'(讀不到)或'relogin'(亦須重新登入).
  * 槽位內任一檔讀不到或格式不合(不是合法JSON, 或內容不是物件)者不使整份清單失敗: 該列之email為槽位名, 不可切換, 另帶unreadable為該檔名(讀得到者無此鍵), 其額度為error之'unreadable-slot'. 槽位夾名為email而內容不完整者照列: 沒有憑證檔者(含空夾)為relogin, 有憑證而沒有可用之帳號資訊(oauthAccount不存在, 或其emailAddress不是email)者為unreadable.
  * 槽位之名稱(夾名; 夾名不是email者為帳號資訊所記之email)為email之形狀而含控制或格式字元, 以點結尾或為Windows保留名者(1.0.27以前可建立, 其後各函數皆不收)不得略過: 照列, unreadable為'folder name', 不可切換, 其內容不動.
+ * 正由另一行程借用(見openClaudeIdle)之帳號, 該列另帶borrowed: true(其餘者無此鍵)且不可切換; 該行程結束後即恢復.
  * opt.withQuota為true時另以額度查詢函數唯讀查各帳號之額度(access token剩60秒以上者才查; 使用中帳號用Claude Code之設定資料夾, 其餘用槽位資料夾), 不刷新權杖、不送推論請求.
  * opt.withQuota為true時每列另帶apiCredit, 為該帳號每月贈送之API額度(見setClaudeCredit與listClaudeCredits), 由本機紀錄推算, 不論quotaState為何; 讀不到者不使整份清單失敗.
  *
@@ -681,7 +700,7 @@ let canSwitchTo = (s, now) => slotStateOf(s, now) === 'usable'
  * @param {Boolean} [opt.withQuota=false] 輸入是否查詢各帳號之額度, 非布林視為未給, 預設false
  * @param {Function} [opt.funGetQuota=getQuotaClaude] 輸入額度查詢函數, 格式同rotateClaude之opt.funGetQuota, 非函數視為未給, 預設getQuotaClaude
  * @param {String|Boolean} [opt.switchLog] 輸入切換日誌之路徑(記偵測結果), 給false為關閉, 見switchClaude
- * @returns {Promise} 回傳Promise, resolve為[{ email, active, switchable, subscriptionType, accessTokenExpiresInMin, refreshTokenExpiresInDays, source, savedAt, stale, relogin, signedOut, slotState, unreadable }]; withQuota為true時每列另帶quotaState與quota: quotaState為'ok'(已查到, quota為{ ok, windows: [{ label, usedPercent, resetAt, scope }], error })、'expired'(access token已過期或將於60秒內過期, 不查, quota為null)、'error'(查詢失敗, quota為{ ok: false, windows: [], error: 錯誤類別 }); 亦另帶apiCredit: 未設定者為null, 已設定者同listClaudeCredits之元素(不含email), 讀不到者為{ error }(固定訊息, 只帶檔名與列號)
+ * @returns {Promise} 回傳Promise, resolve為[{ email, active, switchable, subscriptionType, accessTokenExpiresInMin, refreshTokenExpiresInDays, source, savedAt, stale, relogin, signedOut, slotState, unreadable, borrowed }]; withQuota為true時每列另帶quotaState與quota: quotaState為'ok'(已查到, quota為{ ok, windows: [{ label, usedPercent, resetAt, scope }], error })、'expired'(access token已過期或將於60秒內過期, 不查, quota為null)、'error'(查詢失敗, quota為{ ok: false, windows: [], error: 錯誤類別 }); 亦另帶apiCredit: 未設定者為null, 已設定者同listClaudeCredits之元素(不含email), 讀不到者為{ error }(固定訊息, 只帶檔名與列號)
  */
 async function listClaude(opt) {
     let rd = getOptReader('w-manage-ai listClaude', opt)
@@ -709,14 +728,16 @@ async function listClaude(opt) {
         return (identityOf(live) === null ? null : config.slot) ?? (uuid === '' ? null : slots.find((s) => !s.err && slotUuid(s) === uuid)) ?? null
     }
     let used = findUsed()
+    let borrows = await readBorrows(p.slotsRoot)
     let now = Date.now()
     let rows = slots.map((s) => {
+        let borrowed = borrowOf(borrows, s.slotDir, slots) !== null
         let active = s === used
         let info = active ? liveInfo : s.info //使用中者之效期取自使用中之憑證(Claude Code刷新後槽位副本仍為舊者)
         return {
             email: s.email,
             active,
-            switchable: !active && canSwitchTo(s, now),
+            switchable: !active && !borrowed && canSwitchTo(s, now),
             subscriptionType: s.info.subscriptionType,
             accessTokenExpiresInMin: info.expiresAt ? Math.round((info.expiresAt - now) / 60000) : null,
             refreshTokenExpiresInDays: info.refreshTokenExpiresAt ? Math.round((info.refreshTokenExpiresAt - now) / 864000) / 100 : null,
@@ -726,6 +747,7 @@ async function listClaude(opt) {
             ...(!s.err && needsLogin(info, now) ? { relogin: true } : {}),
             ...(gone !== '' && nameOf(s) === gone ? { signedOut: true, slotState: slotStateOf(s, now) } : {}),
             ...(s.err ? { unreadable: s.err.file } : {}),
+            ...(borrowed ? { borrowed } : {}),
         }
     })
     if (withQuota) {
@@ -739,15 +761,18 @@ async function listClaude(opt) {
                 row.quotaState = 'error'
                 continue
             }
-            let expiresAt = row.active ? liveInfo.expiresAt : s.info.expiresAt
-            if (isExpired(expiresAt, now)) {
+            let q = null
+            if (!row.active) {
+                q = await askSlot(funGetQuota, s, now)
+            }
+            else if (!isExpired(liveInfo.expiresAt, now)) {
+                q = await askActive(funGetQuota, s === config.slot ? profileEmail(live.oauthAccount) : mailOf(s), p) //查詢函數核對者為設定資料夾所記之email
+            }
+            if (q === null) {
                 row.quota = null
                 row.quotaState = 'expired'
-                continue
             }
-            let mail = row.active && s === config.slot ? profileEmail(live.oauthAccount) : mailOf(s) //查詢函數核對者為該資料夾所記之email
-            let q = await getQuota(funGetQuota, mail, row.active ? (p.relocated ? { configDir: p.configDir } : {}) : { configDir: s.slotDir })
-            if (q.ok) {
+            else if (q.ok) {
                 row.quota = { ok: true, windows: pickWindows(q), error: '' }
                 row.quotaState = 'ok'
             }
@@ -825,6 +850,7 @@ let SAVED_LOG = {
     'saved': (who) => `成功(${who})`,
     'slot-newer': (who, kept) => `略過(${who}之槽位為較新之登入, 不以使用中之舊登入覆寫${kept ? ', 已備份使用中之憑證' : ''})`,
     'current': (who, kept) => `略過(${who}之槽位${kept ? '所存者視為較新, 已備份使用中之憑證' : '已有同一次登入之較新憑證'})`,
+    'borrowed': (who) => `略過(${who}正由另一行程借用, 已備份使用中之憑證)`,
     'no-slot': (who) => `略過(${who}沒有槽位, 已備份使用中之憑證)`,
     'unreadable': (who) => `略過(${who}之槽位讀不到, 已備份使用中之憑證)`,
 }
@@ -880,6 +906,7 @@ async function finishActive({ p, live, target, owner, marker, chkHeld, log, warn
  * 寫入槽位、憑證與全域設定之前皆當場核對各鎖仍為自己持有, 已被他方接手者不再寫入受該鎖保護之檔, 以code為'LOCK_LOST'之Error reject.
  * 目標即使用中帳號時, 全域設定之oauthAccount不屬該帳號者(前一次切換未完成)補寫並於warnings註明, already仍為true.
  * 目標槽位標記「可能過期」(且非目前使用中)者拒絕切換, 不設強制旗標; 處置為以claudeLogin重新登入該帳號.
+ * 目標帳號正由另一行程借用(見openClaudeIdle)者, 以code為'ACCOUNT_BORROWED'之Error reject, 任何檔皆未動: 同一份登入分在兩處使用, 換新其一即使另一作廢; 等該行程結束後再切換. 使用中帳號之槽位借用中者(借用之後才在本套件以外登入該帳號), 步驟1不寫回而改備份使用中之憑證.
  *
  * 切換後, 已開啟之Claude Code session能否接續取決於環境變數CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG(見getSessionHint).
  *
@@ -982,9 +1009,19 @@ async function switchClaude(email, opt) {
         }
         await readTarget() //目標不能用者於此即拒絕, 尚未取得鎖, 不動任何檔(使用中之登入未存回亦未備份)
 
+        //withBorrows, 目標帳號借用中者拒絕, 其餘執行fn; 於槽位鎖內而在取得Claude Code之鎖之前: 讀取借用登記可能須列出行程(常逾1秒), 不得使使用中之Claude Code等候
+        let withBorrows = async (borrows, fn) => {
+            let rec = borrows.length === 0 ? null : borrowOf(borrows, target.slotDir, await scanSlots(p.slotsRoot))
+            if (rec !== null) {
+                refused = '目標帳號正由另一行程借用'
+                throw borrowedErr(to, rec, 'so it can not be switched to', 'switch again')
+            }
+            return fn(borrows)
+        }
+
         //change, 於鎖內執行切換; 須先問帳號而尚無答案者不寫任何檔即返回null(見withAnswer)
         let locks = [...p.credLocks, p.configLock]
-        let change = (answerOf) => withSlotsLock(p.slotsRoot, (chkSlots, recovered) => withDirLocks(locks, async (chkHeld) => {
+        let change = (answerOf) => withSlotsLock(p.slotsRoot, async (chkSlots, recovered) => withBorrows(await readBorrows(p.slotsRoot), (borrows) => withDirLocks(locks, async (chkHeld) => {
             log.write('取得Claude Code之鎖: 成功')
             for (let w of recovered) {
                 warn(w)
@@ -1050,7 +1087,7 @@ async function switchClaude(email, opt) {
                     chkHeld()
                     chkSlots()
                 }
-                saved = await settleLive({ p, live, who: owner, marker, chkHeld: chkBoth, source: 'switch-out', make: true, keepName: 'credentials.json', leaving: from !== to })
+                saved = await settleLive({ p, live, who: owner, marker, chkHeld: chkBoth, borrows, source: 'switch-out', make: true, keepName: 'credentials.json', leaving: from !== to })
                 for (let w of saved.warnings) {
                     warn(w)
                 }
@@ -1066,7 +1103,7 @@ async function switchClaude(email, opt) {
                 if (saved.made) {
                     warn('live account was not in slots, saved it automatically')
                 }
-                log.write(`${step}: ${SAVED_LOG[saved.state](safeEmail(from), saved.kept !== '')}`)
+                log.write(`${step}: ${SAVED_LOG[saved.borrowed ? 'borrowed' : saved.state](safeEmail(from), saved.kept !== '')}`)
             }
             else {
                 log.write(`${step}: 略過(無使用中憑證)`)
@@ -1237,7 +1274,7 @@ async function switchClaude(email, opt) {
             log.write(`切換結束: 已切換 ${safeEmail(from)} -> ${to}`)
             log.write(getSessionHint())
             return { from, to, already: false, changed: false, warnings }
-        }))
+        })))
 
         let result = await withAnswer({ p, funGetQuota, onAsked }, peek, async (answerOf) => {
             step = '取得鎖'

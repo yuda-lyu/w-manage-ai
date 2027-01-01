@@ -48,14 +48,15 @@ function appendLog(fp, text, maxBytes = LOG_MAX_BYTES) {
 }
 
 
-//makeEmit, 產生逐行輸出函數: 印出(加UTC+8時戳)並於有log檔時追加寫入同一行
+//makeEmit, 產生逐行輸出函數: 印出(加UTC+8時戳)並於有log檔時追加寫入同一行; log檔之位置於呼叫本函數時即定
 function makeEmit({ out, logPath, now }) {
     let warned = false
+    let fp = logPath ? path.resolve(logPath) : ''
     return (line) => {
         let text = `${fmtTime((now ?? Date.now)())} ${line}`
         out(text)
-        if (logPath) {
-            let e = appendLog(logPath, text)
+        if (fp !== '') {
+            let e = appendLog(fp, text)
             if (e !== '' && !warned) {
                 warned = true
                 out(`注意: 無法寫入log檔(${e})`)
@@ -146,7 +147,7 @@ let stopWaitText = (timeoutMs) => `監看者若正在換新, 處理完才停止,
 //signedOutText, 使用中之登入已被清空之帳號之處置(claudeList與claudeKeep共用); 其槽位之現況: state同keepClaude之slot.state, 因名稱不合規則而不可用者(claudeStore之BAD_NAME)由呼叫端給'bad-name', switchable為可切換過去, reason為讀不到之檔名或本次換新未成之原因, stale為標記可能過期(換新未成者與之並列)
 function signedOutText(email, { state, switchable, reason = '', stale = false }) {
     let slot = {
-        'usable': [],
+        'usable': switchable ? [] : ['其槽位之登入仍可用, 而正由另一行程借用, 該行程結束後才可切換過去'],
         'stale': ['其槽位可能過期, 到期後自動試換'],
         'unreadable': [`其槽位讀不到 ${reason}`],
         'bad-name': ['其槽位之名稱不可作帳號名稱'],

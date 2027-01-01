@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    
+    <meta charset="utf-8">
+    <title>claudeBorrow.mjs - Documentation</title>
+    
+    
+    <script src="scripts/prettify/prettify.js"></script>
+    <script src="scripts/prettify/lang-css.js"></script>
+    <!--[if lt IE 9]>
+      <script src="//html5shiv.googlecode.com/svn/trunk/html5.js"></script>
+    <![endif]-->
+    <link type="text/css" rel="stylesheet" href="styles/prettify.css">
+    <link type="text/css" rel="stylesheet" href="styles/jsdoc.css">
+    <script src="scripts/nav.js" defer></script>
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body>
+
+<input type="checkbox" id="nav-trigger" class="nav-trigger" />
+<label for="nav-trigger" class="navicon-button x">
+  <div class="navicon"></div>
+</label>
+
+<label for="nav-trigger" class="overlay"></label>
+
+<nav >
+    
+    
+    <h2><a href="index.html">Home</a></h2><h3>Namespaces</h3><ul><li><a href="WManageAi.html">WManageAi</a></li><li><a href="WManageAiEvent.html">WManageAiEvent</a></li></ul><h3>Global</h3><ul><li><a href="global.html#accountOf">accountOf</a></li><li><a href="global.html#ackEvent">ackEvent</a></li><li><a href="global.html#ackInbox">ackInbox</a></li><li><a href="global.html#acquireDirLock">acquireDirLock</a></li><li><a href="global.html#acquireSlotsLock">acquireSlotsLock</a></li><li><a href="global.html#acquireTargetLock">acquireTargetLock</a></li><li><a href="global.html#acquireTargetLockHandover">acquireTargetLockHandover</a></li><li><a href="global.html#addClaudeCreditUsage">addClaudeCreditUsage</a></li><li><a href="global.html#appendLine">appendLine</a></li><li><a href="global.html#buildEvent">buildEvent</a></li><li><a href="global.html#buildWatchTaskXml">buildWatchTaskXml</a></li><li><a href="global.html#captureClaude">captureClaude</a></li><li><a href="global.html#chkMinutes">chkMinutes</a></li><li><a href="global.html#cleanDone">cleanDone</a></li><li><a href="global.html#cleanTemps">cleanTemps</a></li><li><a href="global.html#closeTarget">closeTarget</a></li><li><a href="global.html#compareCred">compareCred</a></li><li><a href="global.html#dueEvents">dueEvents</a></li><li><a href="global.html#ensureEventHub">ensureEventHub</a></li><li><a href="global.html#estimate">estimate</a></li><li><a href="global.html#eventSend">eventSend</a></li><li><a href="global.html#execTree">execTree</a></li><li><a href="global.html#findOwner">findOwner</a></li><li><a href="global.html#formatHookSummary">formatHookSummary</a></li><li><a href="global.html#getActiveClaude">getActiveClaude</a></li><li><a href="global.html#getClaudePaths">getClaudePaths</a></li><li><a href="global.html#getClaudeVersion">getClaudeVersion</a></li><li><a href="global.html#getCredInfo">getCredInfo</a></li><li><a href="global.html#getEventHookConfig">getEventHookConfig</a></li><li><a href="global.html#getEventPaths">getEventPaths</a></li><li><a href="global.html#getEventPort">getEventPort</a></li><li><a href="global.html#getRenewEnv">getRenewEnv</a></li><li><a href="global.html#getWatchClaude">getWatchClaude</a></li><li><a href="global.html#identifyLive">identifyLive</a></li><li><a href="global.html#isUnsure">isUnsure</a></li><li><a href="global.html#keepClaude">keepClaude</a></li><li><a href="global.html#keepWith">keepWith</a></li><li><a href="global.html#listClaude">listClaude</a></li><li><a href="global.html#listClaudeCredits">listClaudeCredits</a></li><li><a href="global.html#listKeptTimers">listKeptTimers</a></li><li><a href="global.html#listSlotDirs">listSlotDirs</a></li><li><a href="global.html#loginClaude">loginClaude</a></li><li><a href="global.html#normEmail">normEmail</a></li><li><a href="global.html#openClaudeIdle">openClaudeIdle</a></li><li><a href="global.html#openReceiver">openReceiver</a></li><li><a href="global.html#openSwitchLog">openSwitchLog</a></li><li><a href="global.html#openTimers">openTimers</a></li><li><a href="global.html#parseAutostartArgs">parseAutostartArgs</a></li><li><a href="global.html#parseCreditArgs">parseCreditArgs</a></li><li><a href="global.html#parseKeepArgs">parseKeepArgs</a></li><li><a href="global.html#parseRotateArgs">parseRotateArgs</a></li><li><a href="global.html#prepareEventToken">prepareEventToken</a></li><li><a href="global.html#probeHub">probeHub</a></li><li><a href="global.html#readBorrows">readBorrows</a></li><li><a href="global.html#readCreditOf">readCreditOf</a></li><li><a href="global.html#readJsonFile">readJsonFile</a></li><li><a href="global.html#readJsonState">readJsonState</a></li><li><a href="global.html#readMarker">readMarker</a></li><li><a href="global.html#readSlot">readSlot</a></li><li><a href="global.html#readTokenState">readTokenState</a></li><li><a href="global.html#recoverSlots">recoverSlots</a></li><li><a href="global.html#registerWatch">registerWatch</a></li><li><a href="global.html#removeClaudeCredit">removeClaudeCredit</a></li><li><a href="global.html#renewSlot">renewSlot</a></li><li><a href="global.html#resolveClaudeExe">resolveClaudeExe</a></li><li><a href="global.html#restoreClaudeSession">restoreClaudeSession</a></li><li><a href="global.html#rotateClaude">rotateClaude</a></li><li><a href="global.html#runAckCli">runAckCli</a></li><li><a href="global.html#runAutostartCli">runAutostartCli</a></li><li><a href="global.html#runCreditCli">runCreditCli</a></li><li><a href="global.html#runHook">runHook</a></li><li><a href="global.html#runHookConfigCli">runHookConfigCli</a></li><li><a href="global.html#runHubCli">runHubCli</a></li><li><a href="global.html#runKeepCli">runKeepCli</a></li><li><a href="global.html#runListCli">runListCli</a></li><li><a href="global.html#runRotateCli">runRotateCli</a></li><li><a href="global.html#runSendCli">runSendCli</a></li><li><a href="global.html#runStreamCli">runStreamCli</a></li><li><a href="global.html#runSwitchCli">runSwitchCli</a></li><li><a href="global.html#runWaitCli">runWaitCli</a></li><li><a href="global.html#seeActive">seeActive</a></li><li><a href="global.html#setClaudeCredit">setClaudeCredit</a></li><li><a href="global.html#settleLive">settleLive</a></li><li><a href="global.html#settleRenew">settleRenew</a></li><li><a href="global.html#startEventHub">startEventHub</a></li><li><a href="global.html#startKeep">startKeep</a></li><li><a href="global.html#startLoop">startLoop</a></li><li><a href="global.html#startRotateClaude">startRotateClaude</a></li><li><a href="global.html#stopWatchClaude">stopWatchClaude</a></li><li><a href="global.html#streamEvent">streamEvent</a></li><li><a href="global.html#stringifyLike">stringifyLike</a></li><li><a href="global.html#switchClaude">switchClaude</a></li><li><a href="global.html#toCredit">toCredit</a></li><li><a href="global.html#toUsage">toUsage</a></li><li><a href="global.html#waitEvent">waitEvent</a></li><li><a href="global.html#withAnswer">withAnswer</a></li><li><a href="global.html#withDirLocks">withDirLocks</a></li><li><a href="global.html#withSlotsLock">withSlotsLock</a></li><li><a href="global.html#writeSlot">writeSlot</a></li><li><a href="global.html#writeTextAtomic">writeTextAtomic</a></li></ul>
+    
+</nav>
+
+<div id="main">
+    
+    <h1 class="page-title">claudeBorrow.mjs</h1>
+    
+
+    
+
+
+
+    
+    <section>
+        <article>
+            <pre class="prettyprint source linenums"><code>import fs from 'fs'
+import path from 'path'
+import { randomUUID } from 'crypto'
+import isestr from 'wsemi/src/isestr.mjs'
+import isobj from 'wsemi/src/isobj.mjs'
+import genErr from 'wsemi/src/genErr.mjs'
+import isPidAlive from 'wsemi/src/isPidAlive.mjs'
+import pmTimeout from 'wsemi/src/pmTimeout.mjs'
+import execProcessList from 'wsemi/src/execProcessList.mjs'
+import fsDeleteFileSafe from 'wsemi/src/fsDeleteFileSafe.mjs'
+import { readJsonFile, writeTextAtomic } from './claudeStore.mjs'
+import { nameOf, isTwin } from './claudeSlots.mjs'
+import { safeEmail } from './claudeSwitchLog.mjs'
+import { SLACK_MS } from './execTree.mjs'
+
+
+//借用之登記(R21): 沒在使用之帳號正由某行程以其槽位為設定資料夾執行Claude Code者, 於&lt;slotsRoot>/_borrow留一檔&lt;識別>.json, 內容{ pid, startMs, slot }(行程代號、該行程之起始時刻、槽位夾名), 不含權杖; 同一帳號可有數筆
+//同一份登入分在兩處使用者, 換新其一即使另一作廢, 故借用中之帳號不切換過去、不換新、不寫入其槽位
+//登記之判定與建立須在槽位鎖內(見claudeIdle); 釋放不需鎖(檔名各筆相異). 持有者之行程已結束者即視為已釋放, 其檔由其後讀到者刪去
+//另一檔&lt;識別>.settings.json為該次借用所用之設定(只含hooks), 隨登記一併刪除
+
+
+let BORROW_DIR = '_borrow'
+
+
+//LIST_MS, 列出行程之上限: 判定時持有槽位鎖, 須小於其他行程等候該鎖之上限
+let LIST_MS = 10000
+
+
+//SELF_START, 本行程之起始時刻
+let SELF_START = Math.round(Date.now() - process.uptime() * 1000)
+
+
+let RECORD_NAME = /^([0-9a-f-]{36})\.json$/
+
+
+let borrowDir = (slotsRoot) => path.join(slotsRoot, BORROW_DIR)
+let recordPath = (slotsRoot, id) => path.join(borrowDir(slotsRoot), `${id}.json`)
+let settingsPath = (slotsRoot, id) => path.join(borrowDir(slotsRoot), `${id}.settings.json`)
+
+
+let isRecord = (o) => isobj(o) &amp;&amp; Number.isInteger(o.pid) &amp;&amp; o.pid > 0 &amp;&amp; Number.isFinite(o.startMs) &amp;&amp; isestr(o.slot)
+
+
+//listFiles, 登記夾內之檔名, 沒有該夾者為空; 列不出者拋錯, 不得當成沒有登記
+function listFiles(slotsRoot) {
+    try {
+        return fs.readdirSync(borrowDir(slotsRoot))
+    }
+    catch (err) {
+        if (err.code === 'ENOENT') {
+            return []
+        }
+        throw new Error(`can not list ${BORROW_DIR} in the slots root (code ${err.code})`)
+    }
+}
+
+
+//readRecord, 讀一筆登記, 其間已釋放者為null; 讀不到或毀損者不得當成沒有登記, 拋錯並寫明處置
+async function readRecord(slotsRoot, id) {
+    let r = null
+    try {
+        r = await readJsonFile(recordPath(slotsRoot, id))
+    }
+    catch (err) {
+        throw new Error(`${err.message}: delete this file in ${BORROW_DIR} of the slots root if no run is using a borrowed account`)
+    }
+    if (r !== null &amp;&amp; !isRecord(r.json)) {
+        throw new Error(`invalid ${id}.json: delete this file in ${BORROW_DIR} of the slots root if no run is using a borrowed account`)
+    }
+    return r === null ? null : { id, pid: r.json.pid, startMs: r.json.startMs, slot: r.json.slot }
+}
+
+
+//listStarts, 各行程之起始時刻(pid -> 毫秒); 列不出者為null
+async function listStarts(listProcess) {
+    try {
+        let rows = await pmTimeout(listProcess({ timeout: LIST_MS }), LIST_MS)
+        return new Map(rows.map((r) => [r.pid, r.startMs]))
+    }
+    catch (err) {
+        return null
+    }
+}
+
+
+/**
+ * 讀取存活之借用登記; 持有者之行程已結束者不列, 其檔一併刪去
+ *
+ * 行程代號可能已由他行程重用: 以起始時刻分辨(作法同execTree), 該代號現有之行程晚於所記者起始即不是持有者. 所記為持有者自己所見, 不早於系統所記, 故只比「是否較晚」. 列不出行程或該行程沒有起始時刻者無從分辨, 視為仍在借用.
+ * 沒有登記者只列一次資料夾, 不列行程; 只有本行程所登記者亦不列.
+ *
+ * @param {String} slotsRoot 輸入槽位根目錄
+ * @param {Object} [o={}] 輸入設定物件
+ * @param {Function} [o.listProcess=execProcessList] 輸入列出行程之函數(測試用)
+ * @returns {Promise} 回傳Promise, resolve為[{ id, pid, startMs, slot }], 列不出或讀不到登記者reject為Error(訊息固定, 不帶路徑)
+ */
+async function readBorrows(slotsRoot, { listProcess = execProcessList } = {}) {
+    let recs = []
+    for (let id of listFiles(slotsRoot).map((n) => RECORD_NAME.exec(n)?.[1]).filter(isestr)) {
+        let rec = await readRecord(slotsRoot, id)
+        if (rec !== null) {
+            recs.push(rec)
+        }
+    }
+    let isOther = (r) => r.pid !== process.pid &amp;&amp; isPidAlive(r.pid)
+    let starts = recs.some(isOther) ? await listStarts(listProcess) : null
+    let startOf = (r) => (r.pid === process.pid ? SELF_START : starts?.get(r.pid) ?? null)
+    let isLive = (r) => {
+        if (!isPidAlive(r.pid)) {
+            return false
+        }
+        let at = startOf(r)
+        return at === null || at &lt;= r.startMs + SLACK_MS
+    }
+    let lives = recs.filter(isLive)
+    for (let r of recs.filter((x) => !lives.includes(x))) {
+        removeBorrow(slotsRoot, r.id) //刪不掉者下次再刪
+    }
+    return lives
+}
+
+
+//addBorrow, 登記本行程借用一個槽位(slot為其夾名), 並寫入該次之設定檔(settingsText); 呼叫端須持有槽位鎖且已判定可借. 先登記再寫設定檔: 其間本行程被強制結束者, 兩檔皆由其後讀到者刪去; 設定檔寫不進去者撤回登記後拋錯. 回傳{ id, settings }, settings為設定檔之路徑
+function addBorrow(slotsRoot, { slot, settingsText }) {
+    let id = randomUUID()
+    let settings = settingsPath(slotsRoot, id)
+    writeTextAtomic(recordPath(slotsRoot, id), JSON.stringify({ pid: process.pid, startMs: SELF_START, slot }))
+    try {
+        writeTextAtomic(settings, settingsText)
+    }
+    catch (err) {
+        removeBorrow(slotsRoot, id)
+        throw err
+    }
+    return { id, settings }
+}
+
+
+//removeBorrow, 釋放一筆登記並刪去其設定檔; 設定檔先刪(登記仍在者, 其後讀到者會再刪). 回傳登記刪不掉之錯誤代碼, 已刪者為''
+function removeBorrow(slotsRoot, id) {
+    fsDeleteFileSafe(settingsPath(slotsRoot, id), { retries: 3 })
+    let r = fsDeleteFileSafe(recordPath(slotsRoot, id), { retries: 10 }) //重試次數同writeTextAtomic
+    return r.error ? (r.error.code ?? 'unknown') : ''
+}
+
+
+//sweepBorrows, 刪去登記夾內不屬任何存活登記(lives, 即readBorrows之結果)之檔: 先前刪不掉之設定檔, 寫入中途被強制結束而留下之暫存檔; 呼叫端須持有槽位鎖(只有持鎖者會在此建檔)
+function sweepBorrows(slotsRoot, lives) {
+    for (let name of listFiles(slotsRoot).filter((n) => !lives.some((r) => n.startsWith(r.id)))) {
+        fsDeleteFileSafe(path.join(borrowDir(slotsRoot), name), { retries: 3 })
+    }
+}
+
+
+//borrowsOf, 槽位夾(slotDir)之帳號現有之借用登記(borrows為readBorrows之結果); slots為scanSlots之結果, 給了者同一帳號之另一個槽位(見claudeSlots之isTwin)借用中亦算
+function borrowsOf(borrows, slotDir, slots = []) {
+    let name = path.basename(slotDir).toLowerCase()
+    let own = slots.find((s) => nameOf(s) === name)
+    let names = [name, ...(own === undefined ? [] : slots.filter((s) => isTwin(s, own)).map(nameOf))]
+    return borrows.filter((r) => names.includes(r.slot))
+}
+
+
+//borrowOf, 同上, 只取第一筆, 沒有為null
+let borrowOf = (borrows, slotDir, slots) => borrowsOf(borrows, slotDir, slots)[0] ?? null
+
+
+//borrowedErr, 對借用中之帳號(name為槽位夾名, rec為其登記)所為之動作被拒之錯誤; what為被拒之動作, next為其後之處置
+let borrowedErr = (name, rec, what, next) => genErr('ACCOUNT_BORROWED', `${safeEmail(name)} is being used by another run (pid ${rec.pid}), ${what}: wait until that run has ended, then ${next}`)
+
+
+export { BORROW_DIR, readBorrows, addBorrow, removeBorrow, sweepBorrows, borrowsOf, borrowOf, borrowedErr }
+</code></pre>
+        </article>
+    </section>
+
+
+
+
+    
+    
+</div>
+
+<br class="clear">
+
+<footer>
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Fri Jan 01 2027 14:48:28 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+</footer>
+
+<script>prettyPrint();</script>
+<script src="scripts/polyfill.js"></script>
+<script src="scripts/linenumber.js"></script>
+
+
+
+</body>
+</html>

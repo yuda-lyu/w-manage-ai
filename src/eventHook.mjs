@@ -120,7 +120,7 @@ async function runHook(cfg, env = {}, opt = {}) {
  * @param {Number} [cfg.timeoutSec=3600] 輸入hook之timeout(秒, 120至86400之整數; 3600已實測可用); 等候時間為其減1分鐘(至少1分鐘, 故下限為120秒), 於hook被終止前自行結束
  * @param {Number} [cfg.remindMin=30] 輸入未確認事件之提醒間隔(分鐘, 0至525600)
  * @param {Number} [cfg.port] 輸入中樞埠(1至65535之整數; 未給則用預設)
- * @param {String} [cfg.eventRoot] 輸入事件根目錄(非空字串; 未給則用預設)
+ * @param {String} [cfg.eventRoot] 輸入事件根目錄(非空字串, 寫入命令前轉為絕對路徑; 未給則用預設)
  * @param {Boolean} [cfg.attended=false] 輸入是否加--attended(於未設CLAUDE_CODE_SESSION_ATTENDED之宿主強制視為互動)
  * @param {Boolean} [cfg.handover=false] 輸入是否加--handover(每次回合結束起之hook皆請現有接收端交接, 含本session自己之eventStream)
  * @param {String} [cfg.owner] 輸入專案根(非空字串, 寫入命令前轉為絕對路徑; 未給則hook以CLAUDE_PROJECT_DIR或cwd判定)
@@ -148,6 +148,10 @@ function getEventHookConfig(cfg) {
     //owner先轉為絕對路徑(即寫入命令之值)再檢查: 相對路徑所併入之目前工作目錄亦可能含不可用之字元; 不可用之值(空字串等)不轉, 由下方拒絕
     if (owner !== undefined && chkPath(owner, 'owner') === '') {
         owner = path.resolve(owner)
+    }
+    //eventRoot同此: 命令日後於各專案之工作目錄執行, 相對路徑即指向別處
+    if (eventRoot !== undefined) {
+        eventRoot = path.resolve(eventRoot)
     }
     for (let [k, v] of [['nodePath', nodePath], ['scriptPath', scriptPath], ['eventRoot', eventRoot], ['owner', owner]]) {
         if (v !== undefined && (chkPath(v, k) !== '' || /["`$%\p{Cc}]/u.test(v))) {

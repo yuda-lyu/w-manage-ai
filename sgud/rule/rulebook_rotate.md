@@ -34,7 +34,7 @@
 - **資料來源**:以 w-dispatch-ai 之 `getQuotaClaude` 唯讀查額度(`opt.funGetQuota` 可注入外部額度來源,供測試以虛擬額度驗證切換).
 - **門檻**:任一全帳號視窗(5 小時、7 天)之使用率大於等於門檻即換,**預設 99.5%**(單一模型視窗預設不計,`includeScoped` 才計).
   - **理由(1.0.4,由 100 改為 99.5)**:額度端點之精確值為小數一位,真到 100 時進行中之請求已會被拒;提早 0.5% 換之代價至多 0.5% 週額度.換帳號對新開之 session 與不續接之 `claude -p` 不中斷(見 `sgud/exp/experience_switch.md` 一);已開啟之 session 能否接續取決於環境變數(R12).
-- **候選之略過**:`invalid-credentials`(憑證無效,須重新登入)、`login-expired`(登入過期)、`stale`(槽位可能過期,R14)、`unreadable`(槽位內之檔讀不到,R17)、`blocked`(已達門檻帳本),皆不查額度.
+- **候選之略過**:`invalid-credentials`(憑證無效,須重新登入)、`login-expired`(登入過期)、`stale`(槽位可能過期,R14)、`unreadable`(槽位內之檔讀不到,R17)、`borrowed`(正由另一行程借用,R21)、`blocked`(已達門檻帳本),皆不查額度.判斷之後才標記可能過期或才借出者,由 `switchClaude` 拒絕(`SLOT_STALE`、`ACCOUNT_BORROWED`),記於該次之快照後重新挑選:每次至少少一個候選,故必結束.
 - **先復原再判斷**:每次檢查先復原前次換新中斷所留者(`hasLeft`、`settleSlots`,〈R18〉),使用中帳號或候選之槽位可能正是該槽位;等不到槽位鎖者為 `busy`.
 - **使用中帳號之槽位讀不到**:切換時無從寫回,必被拒絕,故於查額度之前即拒絕(訊息同〈R17〉),不進切換、不寫切換日誌;常駐者之結果為 `action: 'error'`,命令列(畫面與 `--log`)同一文字只印一次,改變後再印.
 - **切換前之查證**(〈R19〉,沿用同一 `funGetQuota`):問不到者為 `action: 'owner-unconfirmed'`,不切換,下次再判;查得使用中之登入屬另一帳號者照常切換,`from` 與 `_rotate.json` 之已達門檻紀錄皆改記實際所屬者(所查之額度為該權杖者),全域設定所記帳號之槽位標記可能過期(〈R14〉);所選即實際所屬者只更正全域設定,為 `changed`(`ALREADY_REASON`).

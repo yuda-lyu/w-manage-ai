@@ -5,16 +5,18 @@ import isobj from 'wsemi/src/isobj.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import getTrace from 'wsemi/src/getTrace.mjs'
+import pm2resolve from 'wsemi/src/pm2resolve.mjs'
 import getQuotaClaude from 'w-dispatch-ai/src/quota/getQuotaClaude.mjs'
 import { getClaudePaths, resolveClaudeExe } from './claudePaths.mjs'
 import { withDirLocks, lockNotes } from './dirLock.mjs'
 import { readJsonFile, writeTextAtomic, normEmail, isMailShape, isEmail, getCredInfo, isBadName } from './claudeStore.mjs'
-import { scanSlots, mailOf, accountOf, isTwin, targetOf } from './claudeSlots.mjs'
+import { scanSlots, accountOf, isTwin, targetOf } from './claudeSlots.mjs'
 import { hasLeft, settleSlots, SLOTS_WAIT_MS } from './claudeSlotsLock.mjs'
+import { readBorrows, borrowOf } from './claudeBorrow.mjs'
 import { readActive, switchClaude, canSwitchTo, detectExternal, unreadableErr } from './claudeAccounts.mjs'
 import { isStale } from './claudeActive.mjs'
 import { readLive, readMarker, isUnfinished, incompleteReason } from './claudeOwner.mjs'
-import { getBlocked, getUntil, getUsedMax, getQuota } from './claudeQuota.mjs'
+import { getBlocked, getUntil, getUsedMax, askActive, askSlot } from './claudeQuota.mjs'
 import { countUsable, isSingle, singleReason } from './claudeMulti.mjs'
 import { readSwitchLogOpt, appendSwitchNote, safeEmail, errReason } from './claudeSwitchLog.mjs'
 import { keepWith, KEEP_EVERY_MS } from './claudeKeep.mjs'
@@ -55,7 +57,7 @@ function parseRotateOpt(opt, fn) {
  * 額度以w-dispatch-ai之getQuotaClaude唯讀查詢, 不刷新權杖、不送推論請求.
  * 預設門檻99.5%: 額度端點之精確值為小數一位, 真到100%時進行中之請求已會被拒; 提早0.5%換之代價至多0.5%之週額度.
  * 切換後已開啟之Claude Code session能否接續取決於環境變數CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG(見getSessionHint); 切換之步驟記於切換日誌(見switchClaude).
- * 每次執行先復原前次換新中斷而留下者(見claudeSlotsLock; 等不到槽位鎖者action為'busy'), 再偵測未經本套件之切換(見claudeActive); 槽位標記「可能過期」之候選略過(state為'stale', 不查額度); 憑證無效(須重新登入)之候選亦略過(state為'invalid-credentials'); 槽位內之檔讀不到或格式不合之候選略過(state為'unreadable'), 不使整份清單停擺. 使用中帳號之槽位讀不到者切換時無從寫回, 故不查額度即reject(訊息帶槽位名與檔名).
+ * 每次執行先復原前次換新中斷而留下者(見claudeSlotsLock; 等不到槽位鎖者action為'busy'), 再偵測未經本套件之切換(見claudeActive); 槽位標記「可能過期」之候選略過(state為'stale', 不查額度); 憑證無效(須重新登入)之候選亦略過(state為'invalid-credentials'); 槽位內之檔讀不到或格式不合之候選略過(state為'unreadable'), 不使整份清單停擺; 正由另一行程借用(見openClaudeIdle)之候選略過(state為'borrowed', 不查額度). 使用中帳號之槽位讀不到者切換時無從寫回, 故不查額度即reject(訊息帶槽位名與檔名).
  * 切換之前須查證使用中憑證屬於哪個帳號者(見switchClaude), 以同一funGetQuota查詢; 問不到者不切換(action為'owner-unconfirmed'), 下次再判; 查得屬另一帳號者照常切換, from為實際所屬者.
  * 候選依清單順序自使用中帳號之下一個起算: 先取已知未達門檻者; 皆無時取額度未知者(其access token已過期, 切換後由Claude Code自行刷新, 下一輪再查); 已知達門檻者於其重置時刻前不再查.
  * 前一次切換未完成(或其標記讀不到)者, 使用中憑證屬於哪個帳號未定, 不猜測亦不動作(action為'switch-incomplete'); 處置為以switchClaude切換至任一帳號.
@@ -204,7 +206,7 @@ async function core({ p, emails, threshold, includeScoped, funGetQuota, slots, s
     }
 
     //使用中帳號之額度, 查不到即不動作(不因查詢失敗而切換)
-    let q = await getQuota(funGetQuota, mail, p.relocated ? { configDir: p.configDir } : {})
+    let q = await askActive(funGetQuota, mail, p)
     res.usedPercent = getUsedMax(q, includeScoped)
     if (!q.ok || res.usedPercent === null) {
         res.action = 'quota-error'
@@ -227,6 +229,8 @@ async function core({ p, emails, threshold, includeScoped, funGetQuota, slots, s
     let order = [...emails.slice(i0 + 1), ...emails.slice(0, i0)]
     let unknown = ''
     let to = ''
+    let borrows = await readBorrows(p.slotsRoot)
+    let all = borrows.length === 0 ? [] : await scanSlots(p.slotsRoot) //借用中之槽位可能為同一帳號之另一個(清單已依帳號去重)
     for (let e of order) {
         if (slots[e].err) {
             res.candidates.push({ email: e, state: 'unreadable' })
@@ -245,15 +249,16 @@ async function core({ p, emails, threshold, includeScoped, funGetQuota, slots, s
             res.candidates.push({ email: e, state: 'login-expired' })
             continue
         }
+        if (slots[e].borrowed || borrowOf(borrows, slots[e].slotDir, all) !== null) {
+            res.candidates.push({ email: e, state: 'borrowed' })
+            continue
+        }
         if (ledger[e] > now) {
             res.candidates.push({ email: e, state: 'blocked', until: new Date(ledger[e]).toISOString() })
             continue
         }
         delete ledger[e]
-        let qc = null
-        if (info.expiresAt && info.expiresAt > now + 60000) {
-            qc = await getQuota(funGetQuota, mailOf(slots[e]), { configDir: slots[e].slotDir })
-        }
+        let qc = await askSlot(funGetQuota, slots[e], now)
         let used = qc && qc.ok ? getUsedMax(qc, includeScoped) : null
         if (used === null) {
             res.candidates.push({ email: e, state: 'unknown' })
@@ -307,11 +312,11 @@ async function core({ p, emails, threshold, includeScoped, funGetQuota, slots, s
             res.warnings.push(...(err.warnings ?? []))
             return res
         }
-        if (err.code !== 'SLOT_STALE') {
+        if (err.code !== 'SLOT_STALE' && err.code !== 'ACCOUNT_BORROWED') {
             throw err
         }
-        //判斷之後才被標記可能過期者: 更新快照後重新挑選(每次至少多排除一個候選)
-        slots[to] = { ...slots[to], meta: { ...slots[to].meta, stale: true } }
+        //判斷之後才被標記可能過期或借出者: 更新快照後重新挑選, 每次至少多排除一個候選(借出者其登記可能已又釋放, 故亦記於快照)
+        slots[to] = { ...slots[to], ...(err.code === 'SLOT_STALE' ? { meta: { ...slots[to].meta, stale: true } } : { borrowed: true }) }
         let r = await core({ p, emails, threshold, includeScoped, funGetQuota, slots, switchLog, claudeExe, trigger })
         return { ...r, warnings: [...new Set([...(err.warnings ?? []), ...r.warnings])] } //被拒之該次可能已把使用中之登入存回另一帳號, 其警告不得隨之遺失
     }
@@ -437,18 +442,10 @@ function startRotate(opt, inner = {}) {
 
     let pending = false //已切換至額度未知之帳號, 待確認
 
+    //notify, 通知使用端(不等待): 其錯誤不影響計時器
     let notify = (fun, r) => {
-        if (!fun) {
-            return
-        }
-        try {
-            let t = fun(r)
-            if (t && isfun(t.catch)) {
-                t.catch(() => {})
-            }
-        }
-        catch (err) {
-            //使用端回調之錯誤不影響計時器
+        if (fun) {
+            pm2resolve(fun)(r)
         }
     }
 
@@ -562,4 +559,4 @@ function startRotate(opt, inner = {}) {
 }
 
 
-export { rotateClaude, startRotateClaude, startRotate, SLOTS_BUSY_REASON, ALREADY_REASON }
+export { rotateClaude, startRotateClaude, startRotate, toAccounts, SLOTS_BUSY_REASON, ALREADY_REASON }

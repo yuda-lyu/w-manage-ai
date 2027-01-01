@@ -175,4 +175,4 @@ async function execTree(exe, args, { cwd, env, timeoutMs, quietMs = 2000, endWai
 }
 
 
-export { execTree, LIST_TIMEOUT_MS, END_WAIT_MS }
+export { execTree, LIST_TIMEOUT_MS, END_WAIT_MS, SLACK_MS }

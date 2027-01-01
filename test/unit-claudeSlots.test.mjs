@@ -379,6 +379,7 @@ describe('unit-claudeSlots', function() {
         let USES = {
             'claudeAccounts.mjs': 4, //額度以現在之email查詢(listClaude、readActive), 切換後之使用中帳號紀錄, 登入後不能當帳號名稱者之訊息
             'claudeActive.mjs': 2, //使用中帳號紀錄(記全域設定之email)之寫入與還原
+            'claudeIdle.mjs': 1, //使用中帳號之額度以現在之email查詢(openClaudeIdle)
             'claudeLiveOwner.mjs': 1, //服務端所答之email是否即全域設定所記者
             'claudeOwner.mjs': 4, //全域設定有沒有帳號資訊, 所記者是否合email之形狀, 切換標記之from(只供比對全域設定其後是否改過)
             'claudeSlots.mjs': 5, //profileEmail之定義, mailOf, isProfileOf, accountOf, targetOf

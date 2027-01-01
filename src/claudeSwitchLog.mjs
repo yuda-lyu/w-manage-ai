@@ -6,7 +6,7 @@ import fsIsFile from 'wsemi/src/fsIsFile.mjs'
 import chkPath from 'wsemi/src/chkPath.mjs'
 import pmTimeout from 'wsemi/src/pmTimeout.mjs'
 import strTruncate from 'wsemi/src/strTruncate.mjs'
-import { resolveClaudeExe } from './claudePaths.mjs'
+import { resolveClaudeExe, toExePath } from './claudePaths.mjs'
 import { isMailShape } from './claudeStore.mjs'
 import { appendLog, fmtTime, maskCtl } from './cliCommon.mjs'
 
@@ -108,13 +108,13 @@ async function getClaudeVersion(claudeExe, { timeoutMs = VERSION_TIMEOUT_MS } = 
 }
 
 
-//readSwitchLogOpt, 讀日誌相關之opt(rd為呼叫端之getOptReader, 每鍵只讀一次); 回傳之鍵可原樣轉傳switchClaude
+//readSwitchLogOpt, 讀日誌相關之opt(rd為呼叫端之getOptReader, 每鍵只讀一次); 回傳之鍵可原樣轉傳switchClaude. 兩個路徑皆轉為絕對路徑, 呼叫端須於任何等待之前呼叫: 其後切換工作目錄者, 所寫之日誌與所執行者不變
 function readSwitchLogOpt(rd) {
     let switchLog = rd('switchLog', undefined, isSwitchLogOpt, 'a path string or false')
     let trigger = rd.enum('trigger', 'library', Object.keys(TRIGGERS), 'a trigger name')
     //claudeExe只供取版本, 原樣保留(無效值由getClaudeVersion記為取不到, 不改用預設執行檔)
-    let claudeExe = rd.read('claudeExe')
-    return { switchLog, trigger, claudeExe }
+    let claudeExe = toExePath(rd.read('claudeExe'))
+    return { switchLog: isestr(switchLog) ? path.resolve(switchLog) : switchLog, trigger, claudeExe }
 }
 
 

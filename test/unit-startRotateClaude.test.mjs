@@ -203,6 +203,30 @@ describe('unit-startRotateClaude', function() {
         assert.strict.equal(liveUuid(), 'uuid-b')
     })
 
+    it('onResult returning a rejected promise never affects the loop nor leaves an unhandled rejection', async function() {
+        let rejections = []
+        let onRej = (err) => rejections.push(err.message)
+        process.on('unhandledRejection', onRej)
+        try {
+            let rec = recorder()
+            let h = start({
+                emails: names(['a', 'b']),
+                funGetQuota: quota({ a: [win(10)], b: [win(10)] }),
+                intervalMs: 20,
+                onTrace: rec.onTrace,
+                onResult: async () => {
+                    throw new Error('result boom')
+                },
+            })
+            await rec.waitFor((x) => x.type === 'wait' && x.n === 2, 'wait 2')
+            await h.stop()
+        }
+        finally {
+            process.off('unhandledRejection', onRej)
+        }
+        assert.strict.deepEqual(rejections, [])
+    })
+
     it('events are frozen snapshots of primitive values only and never contain any token', async function() {
         let rec = recorder()
         start({ emails: names(['a', 'b']), funGetQuota: quota({ a: [win(100)], b: [win(10)] }), intervalMs: 60000, onTrace: rec.onTrace })

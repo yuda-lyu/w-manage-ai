@@ -38,6 +38,7 @@ function parseKeepArgs(args) {
 
 
 let inUseText = {
+    [IN_USE.borrowed]: '另一行程正借用此帳號執行 Claude Code, 不換新',
     [IN_USE.other]: '另一設定資料夾正在使用此帳號, 不換新',
     [IN_USE.live]: 'Claude Code 正在使用此帳號, 不換新',
     [IN_USE.mixed]: '使用中之憑證與全域設定尚不屬同一帳號(登入或切換進行中), 不換新',

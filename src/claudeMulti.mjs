@@ -2,9 +2,11 @@
 let MIN_ACCOUNTS = 2
 
 
-//countUsable, 可供輪換與切換之帳號數(帳號不足之判定一律依此計數): 使用中者(其憑證完整), 及憑證完整、登入未過期且未標記可能過期之槽位; rows為[{ active, switchable }]
+//countUsable, 可供輪換與切換之帳號數(帳號不足之判定一律依此計數): 使用中者(其憑證完整), 及憑證完整、登入未過期且未標記可能過期之槽位; rows為[{ active, switchable }]或listClaude之各列
+//暫由另一行程借用(borrowed)而其餘條件皆合者亦計: 帳號已登入, 不得報為帳號不足而要使用者再登入一個
+let isLent = (r) => r.borrowed === true && !r.stale && !r.relogin && !r.unreadable
 function countUsable(rows) {
-    return rows.filter((r) => r.active || r.switchable).length
+    return rows.filter((r) => r.active || r.switchable || isLent(r)).length
 }
 
 

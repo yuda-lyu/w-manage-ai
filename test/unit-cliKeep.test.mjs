@@ -630,6 +630,41 @@ describe('unit-cliKeep', function() {
             assert.deepEqual(logLines(), ['維持登入: c@x.com 須重新登入(登入憑證已不可用), 不再嘗試'])
         })
 
+        it('startKeep之結果回調失敗(拋錯、回傳之Promise拒絕): 計時器照常, 不產生未處理之拒絕', async function() {
+            let rejections = []
+            let onRej = (err) => rejections.push(err.message)
+            process.on('unhandledRejection', onRej)
+            try {
+                for (let fail of [() => {
+                    throw new Error('sync')
+                }, async () => {
+                    throw new Error('async')
+                }]) {
+                    let rec = recorder()
+                    let seen = []
+                    let h = startKeep({
+                        ...fx.opt,
+                        claudeExe: stub.exe,
+                        intervalMs: 20,
+                        stopPollMs: 5,
+                        onTrace: rec.onTrace,
+                        onResult: (r) => {
+                            seen.push(r.action)
+                            return fail()
+                        },
+                    }, inner)
+                    handles.push(h)
+                    await rec.waitFor((e) => e.type === 'wait' && e.n === 2, 'wait 2')
+                    await h.stop()
+                    assert.deepEqual(seen.slice(0, 2), ['done', 'done'])
+                }
+            }
+            finally {
+                process.off('unhandledRejection', onRej)
+            }
+            assert.deepEqual(rejections, [])
+        })
+
         it('不傳間隔於extra者依命令列之分鐘數', async function() {
             let o = await resident(['--interval', '7'], { intervalMs: 420000 })
             await o.rec.waitFor((e) => e.type === 'wait' && e.n === 1, 'wait 1')

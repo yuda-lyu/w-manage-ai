@@ -103,4 +103,8 @@ function resolveClaudeExe(opt) {
 }
 
 
-export { getClaudePaths, resolveClaudeExe }
+//toExePath, 執行檔轉為呼叫當下之絕對路徑, 供其後才起子行程者: 呼叫之後切換工作目錄者, 所執行者不變; 不含路徑之指令名(如'claude')由系統依PATH尋找, 與非字串皆照原樣
+let toExePath = (exe) => (isestr(exe) && path.basename(exe) !== exe ? path.resolve(exe) : exe)
+
+
+export { getClaudePaths, resolveClaudeExe, toExePath }
