@@ -291,12 +291,12 @@ function cleanTemps(paths) {
  *
  * @param {String} fp 輸入檔案路徑
  * @param {Function} isShape 輸入內容是否合格之判定函數(v) => Boolean
- * @returns {Object} 回傳{ state, value, code }: state為'ok'(value為內容)、'missing'(不存在)、'corrupt'(讀得到而不是合法JSON或內容不合格)或'unreadable'(占用、權限等, code為系統錯誤碼); 非'ok'者value為null
+ * @returns {Object} 回傳{ state, value, code }: state為'ok'(value為內容)、'missing'(檔案或其上層不存在, 或上層是檔案)、'corrupt'(讀得到而不是合法JSON或內容不合格)或'unreadable'(占用、權限等, code為系統錯誤碼); 非'ok'者value為null
  */
 function readJsonState(fp, isShape) {
     let r = fsReadJson(fp)
     if (r.error) {
-        let state = r.error instanceof SyntaxError ? 'corrupt' : (r.error.code === 'ENOENT' ? 'missing' : 'unreadable')
+        let state = r.state === 'invalid' ? 'unreadable' : r.state //路徑無效者同讀不到, 不得當成不存在
         return { state, value: null, code: r.error.code ?? '' }
     }
     return isShape(r.success) ? { state: 'ok', value: r.success, code: '' } : { state: 'corrupt', value: null, code: '' }

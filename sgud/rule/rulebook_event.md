@@ -18,7 +18,7 @@
 - **中止(`signal`)**:`waitEvent`、`streamEvent` 於入口即核對(給了而非 `AbortSignal` 者拒絕;`undefined`、`null` 為未給),已中止者不取鎖、不連線;取鎖、等候交接、連線、等候期間中止者隨即結束,釋放鎖與連線,回 `aborted`(串流照正常結束回傳),不得回 `hub-down` 或 `busy`,亦不把其間之事件記為已通知.監聽一律經 `eventClient.mjs` 之 `onAborted`,於 `finally` 移除:訊號可由使用端長期重複使用.
 - **串流之結束**:`finally` 起不再排程、不再呼叫 `onEvents`、不再寫通知紀錄(`ended` 旗標);停止期間才送達之事件只入收件匣,由下一個接收端列出.
 - **交接(`--handover`)**:新接收端見持有者即原子寫 `locks/<對象>.handover`(`{ holder, by, at }`;持有者換人即改寫,取得後移除自己寫的);持有者之心跳(5 秒)讀到指名自己且請求行程存活之請求即自行結束(不殺行程),`timeoutMs` 10 秒內取不到鎖即回 `busy`.`eventStream` 持有者結束前不輸出也不記通知時間尚未印出之事件,由新接收端取得;`eventWait`/hook 持有者回 `handover`(`eventWait` 離開碼 4、hook 0).
-- **對象名綁定專案**:擁有者記於 `<事件根>/owners/<對象>.json`(`{ project, claimedAt }`;釋放後 `{ closedAt }`,其後認領者保留 `closedAt`).專案根 = `--owner` 明給者,否則 hook 模式之 `CLAUDE_PROJECT_DIR`,否則 cwd 往上最近含 `.git` 之夾(無則起點);比對鍵 = `resolve` → `realpath` → 去尾端分隔字元 → win32 不分大小寫.取鎖前與取鎖後各查一次,他專案即 `owner`(離開碼 5),不建鎖不碰收件匣;等待交接期間對象改屬他專案者不再要求持有者交接(`canAsk`),回 `owner`;`--owner` 為呼叫端明示之專案根(非存取控制,本綁定防的是不同專案誤用同名);紀錄讀不到、毀損或形狀不符即拋錯(不當成無擁有者),訊息指向 `--close-target`.既有收件匣無紀錄者,第一個訂閱者成為擁有者.
+- **對象名綁定專案**:擁有者記於 `<事件根>/owners/<對象>.json`(`{ project, claimedAt }`;釋放後 `{ closedAt }`,其後認領者保留 `closedAt`).專案根 = `--owner` 明給者,否則 hook 模式之 `CLAUDE_PROJECT_DIR`,否則 cwd 往上最近含 `.git` 之夾(無則起點);比對鍵 = `resolve` → 實際位置(wsemi `fsRealPath`:尚未存在者為最近之既存上層之實際位置接上其餘段,連結所指之處不存在者為其所指;取不到者用 `resolve` 之結果)→ 去尾端分隔字元 → win32 不分大小寫.鍵不存檔:紀錄存專案根,比對時兩邊各算一次.取鎖前與取鎖後各查一次,他專案即 `owner`(離開碼 5),不建鎖不碰收件匣;等待交接期間對象改屬他專案者不再要求持有者交接(`canAsk`),回 `owner`;`--owner` 為呼叫端明示之專案根(非存取控制,本綁定防的是不同專案誤用同名);紀錄讀不到、毀損或形狀不符即拋錯(不當成無擁有者),訊息指向 `--close-target`.既有收件匣無紀錄者,第一個訂閱者成為擁有者.
 - **釋放(`closeTarget` / `eventAck --close-target`)**:只有擁有者專案(或無紀錄、紀錄毀損)可做;以 handover 取得鎖(持有者自行結束,取不到回 `busy`),**先寫 `{ closedAt }` 再移** 收件匣內發布時間 ≤ `closedAt` 之事件入 `_done/`(其後發布者留給下一個訂閱者),清 `_hubdown.json`;`writeInbox` 丟棄發布時間 ≤ `closedAt` 之事件(`closed`),`dueEvents` 亦不交付(寫入與釋放交錯而落檔者);已排程之事件不取消.`dueEvents` 只交付 `target` 等於本對象或 `_all` 之事件(僅大小寫不同之對象名共用收件匣夾);`writeInbox` 改名就位後再核對 `_done/`(另一寫入者已寫且已確認者不留在收件匣).
 - **中樞代收**:中樞內部用戶端另訂 `event/+`,寄給具名對象(不含 `_all`)之事件一律 `writeInbox`(與接收端同一函式、同一去重),故首次訂閱即收到;寫入失敗拋出使其重送,至多 5 次(依對象與 id 分別計)後記 `hold-failed` 放行;`ensureEventHub` 起中樞者等到子行程寫下 `hub.pid`(訂閱已就緒)才返回 `started`;中樞已可連者亦等 `hub.pid` 所記行程存活(至多 `READY_WAIT_MS` 5 秒,逾時照常回 `running`).接收端收到已代收之事件(`dup`)照常通知一次,並於訂閱後延遲再查一次收件匣(涵蓋中樞先落檔之時序).
 - **中樞(`eventHub`)**:只綁 `127.0.0.1`,預設埠 8717(`--port` 可改);以隨機 token(64 位元十六進位,`token` 檔)驗證;單例——同埠、同事件根(資料庫被鎖)之第二個中樞啟動失敗(`HUB_START`)而不影響第一個.**`token` 檔於綁埠、持有資料庫且內部訂閱完成後才寫**(`prepareEventToken` 只備妥,`save` 才寫入;暫存檔再改名):至此才確定為該事件根唯一之中樞,啟動失敗之一方不建立亦不改動它;檔內已是同值者不重寫,寫不進去者中樞不啟動.故 `ensureEventHub` 所起行程已結束而尚無憑證者,至多等 `READY_WAIT_MS` 再判定.排程之下一次核對時刻逐筆比較取得,不把全部排程展開成函數引數(筆數多時拋錯,其後全部排程皆不發布).**發布端與接收端皆不自動啟動中樞**,中樞不可連時回報 `eventHub.mjs --ensure` 之提示;只有 `--ensure`(`ensureEventHub`:`detached`、`windowsHide: true`、等到可連才返回)會起中樞行程.
@@ -75,7 +75,7 @@
 
 **測試**(皆以真實中樞行程於自動選取之空閒埠、事件根在 `test/_tmp/` 之暫存夾;事件類 10 檔共 277 案,2026-12-31 以 `mocha --dry-run` 逐檔計〔同時計得帳號類 864、家目錄守門 8、夾具取埠 3,全部 1152〕)
 
-- `test/unit-eventOwner.test.mjs`(37;其中 3 案為變異補案〔擁有者紀錄格式不合者不視為無主、釋放時刻之邊界等〕;外審補案含:釋放與寫入交錯、釋放期間發布、僅大小寫不同之對象名、代收與確認交錯、`--ensure` 就緒等候兩案、等待交接期間改屬他專案兩案、深層路徑之擁有者訊息、代收寫入失敗之重送與分別計數):專案根判定與比對鍵(`--owner`、`CLAUDE_PROJECT_DIR`、hook 之 `cwd`、git 根與 `package.json`;Windows 大小寫與分隔符)、擁有者認領與他專案拒絕(5)、同專案接手、`--close-target` 之擁有者限制與未確認事件之移轉、交接(`eventWait`、`eventStream`、hook;含無持有者與舊持有者自行結束)、中樞代收首次訂閱前之事件、代收不繞過綁定、參數錯誤訊息.
+- `test/unit-eventOwner.test.mjs`(38;其中 3 案為變異補案〔擁有者紀錄格式不合者不視為無主、釋放時刻之邊界等〕;外審補案含:釋放與寫入交錯、釋放期間發布、僅大小寫不同之對象名、代收與確認交錯、`--ensure` 就緒等候兩案、等待交接期間改屬他專案兩案、深層路徑之擁有者訊息、代收寫入失敗之重送與分別計數):專案根判定與比對鍵(`--owner`、`CLAUDE_PROJECT_DIR`、hook 之 `cwd`、git 根與 `package.json`;Windows 大小寫與分隔符)、擁有者認領與他專案拒絕(5)、同專案接手、`--close-target` 之擁有者限制與未確認事件之移轉、交接(`eventWait`、`eventStream`、hook;含無持有者與舊持有者自行結束)、中樞代收首次訂閱前之事件、代收不繞過綁定、參數錯誤訊息.
 
 - `test/unit-eventInbox.test.mjs`(40;含交接請求之指向與存活核對、交接等候預算 0、釋放時刻邊界):常數與路徑、對象名與事件檢測、收件匣寫入去重與清單、通知判準、確認與保留、對象鎖(含另一行程持有、殘留、心跳、被換掉),及邊界、訊息與錯誤分支(常數值、`getEventPaths` 訊息、`buildEvent` 界線與 `meta` 不可序列化之訊息、`isEventShape` 之 `type`/`source`/`content` 界線、`writeInbox` 寫入前再驗事件形狀與對象名、`writeFileAtomic` 暫存名與清理、`cleanDone` 保留界線、殘留鎖接手之競態與移開名、心跳持有者被換掉).
 - `test/unit-eventHook.test.mjs`(13):`isAttended`、`formatHookSummary`(含 `type`、`source` 之控制字元與截斷)、`getEventHookConfig`(`timeoutSec` 120～86400 之界線與與等候時間之不變式、`remindMin` 上限、`port`、`eventRoot`、命令用路徑之字元限制〔`owner` 轉為絕對後才檢查〕、極小之 `remindMin` 寫為十進位小數、對象名之驗證與選項次序、預設值)之純函式案.
@@ -90,7 +90,7 @@
 
 ### R15 事件類讀檔分三種狀態
 
-- **規則**:事件類讀本機 JSON 一律經 `readJsonState(fp, isShape)`(單一擁有者 `src/eventCommon.mjs`),分辨「不存在」(`missing`)、「毀損」(`corrupt`:讀得到而不是合法 JSON,或最外層形狀不合格)、「讀不到」(`unreadable`:占用、權限等,帶系統錯誤碼);呼叫端逐站定處置,**不得把毀損或讀不到當成不存在,讀不到者不得以空內容覆寫**.須等占用解除者用 `readJsonRetry`(非阻塞,合計 2.5 秒,間隔 0.2 秒).中樞憑證檔(純文字)以 `readTokenState` 作同樣分辨.
+- **規則**:事件類讀本機 JSON 一律經 `readJsonState(fp, isShape)`(單一擁有者 `src/eventCommon.mjs`),分辨「不存在」(`missing`:檔案或其上層不存在,或上層是檔案)、「毀損」(`corrupt`:讀得到而不是合法 JSON,或最外層形狀不合格)、「讀不到」(`unreadable`:占用、權限、路徑本身無效等,帶系統錯誤碼);狀態取自 wsemi `fsReadJson` 之 `state`,其 `invalid`(路徑無效)併入 `unreadable`;呼叫端逐站定處置,**不得把毀損或讀不到當成不存在,讀不到者不得以空內容覆寫**.須等占用解除者用 `readJsonRetry`(非阻塞,合計 2.5 秒,間隔 0.2 秒).中樞憑證檔(純文字)以 `readTokenState` 作同樣分辨.
 - **排程檔**(單一擁有者 `src/eventTimers.mjs`;排程只存於此檔):
 
 | 情形 | 處置 | `hub.log` 之固定詞彙 |

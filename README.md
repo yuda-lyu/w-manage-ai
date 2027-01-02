@@ -524,6 +524,13 @@ await hub.stop()
 
 ## Breaking changes
 
+After 1.0.29:
+- `startRotateClaude`: stopping runs once. The `stop` event is sent once, with the reason of the first call, and every call of `stop` returns the same promise, also a call made from `onTrace` while it handles the `stop` event.
+- Event targets: the project root that owns a target is now compared by its real location also when the folder does not exist yet, or is reached through a link whose target is missing. Two paths that lead to the same place are the same project. Folders that exist are compared as before.
+- Event files: a file whose parent folder is itself a file now counts as not there on every system. It used to count as unreadable on systems that report `ENOTDIR`.
+- `claudeAutostart.mjs --xml`: special characters in paths are written as numeric references (`&#x26;`) instead of names (`&amp;`). The task is the same; if you compare the file, compare the parsed values.
+- `keepClaude` and the functions that restore a slot: the `code` in a message is a known system code or `unknown`.
+
 After 1.0.28:
 - New: `openClaudeIdle` lends an account that is not in use to a single run of Claude Code, without switching the account in use, and `restoreClaudeSession` moves the transcript of such a run back. Nothing below about lent accounts applies while nobody uses `openClaudeIdle`.
 - While an account is lent, `switchClaude` to it is refused with `code: 'ACCOUNT_BORROWED'`, and so is `loginClaude` for that account (the login stays in `staging`). `rotateClaude` skips it (candidate `state: 'borrowed'`), `keepClaude` does not renew it (`in-use`), its row in `listClaude` has the new key `borrowed: true` with `switchable: false`, and `claudeList.mjs` prints `[借用中]`. An older version does not know about lent accounts: when you update, stop a running watcher first (`node claudeRotate.mjs --stop`) and start it again afterwards.

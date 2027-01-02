@@ -1,13 +1,12 @@
 import fs from 'fs'
 import path from 'path'
-import isestr from 'wsemi/src/isestr.mjs'
 import isobj from 'wsemi/src/isobj.mjs'
 import genErr from 'wsemi/src/genErr.mjs'
 import fsReadText from 'wsemi/src/fsReadText.mjs'
 import fsDeleteFolder from 'wsemi/src/fsDeleteFolder.mjs'
 import fsDeleteFileSafe from 'wsemi/src/fsDeleteFileSafe.mjs'
 import { acquireDirLock, withDirLocks, lockNotes } from './dirLock.mjs'
-import { toJson, writeTextAtomic, isMailShape, writeSlotProfile, listSlotDirs, SLOT_FILES } from './claudeStore.mjs'
+import { codeOf, toJson, writeTextAtomic, isMailShape, writeSlotProfile, listSlotDirs, SLOT_FILES } from './claudeStore.mjs'
 import { safeEmail } from './claudeSwitchLog.mjs'
 
 
@@ -44,9 +43,6 @@ let WORK_NAME = '_renew'
 //TMP_STALE_MS, 暫存檔逾此毫秒者其寫入必已結束(writeTextAtomic之全部重試合計不逾3秒)
 let TMP_NAME = /\.\d+-[0-9a-z]+-[0-9a-z]{1,4}\.tmp$/
 let TMP_STALE_MS = 10000
-
-
-let codeOf = (err) => (isobj(err) || err instanceof Error) && isestr(err.code) ? err.code : 'unknown'
 
 
 let listNames = (dir) => {

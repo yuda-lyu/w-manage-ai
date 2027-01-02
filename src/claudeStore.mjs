@@ -9,8 +9,13 @@ import fsDeleteFileSafe from 'wsemi/src/fsDeleteFileSafe.mjs'
 import fsAppendLine from 'wsemi/src/fsAppendLine.mjs'
 import isFileName from 'wsemi/src/isFileName.mjs'
 import genErr from 'wsemi/src/genErr.mjs'
+import getDiagBriefErr from 'wsemi/src/getDiagBriefErr.mjs'
 import { isLockBusyCode } from './dirLock.mjs'
 import { maskCtl } from './cliCommon.mjs'
+
+
+//codeOf, 錯誤值之代碼, 供訊息之「code X」: 只取已知之系統代碼(wsemi getDiagBriefErr), 沒有、不在其列或讀取即拋錯者皆為'unknown'; 不拋錯
+let codeOf = (err) => getDiagBriefErr(err).errCode ?? 'unknown'
 
 
 /**
@@ -442,6 +447,6 @@ function stringifyLike(text, json) {
 
 
 export {
-    readJsonFile, parseText, toJson, appendLine, writeTextAtomic, removeFile, getCredInfo, tokenOf, isExpired, needsLogin, loginGap, isSameLogin, isSlotNewer, compareCred, SAME_LOGIN_MS, NEWER_LOGIN_MS, normEmail, isMailShape, isEmail, isPastName, hasProfile, isSameId, slotDirOf, SLOT_FILES, readSlotFile, readSlot,
+    codeOf, readJsonFile, parseText, toJson, appendLine, writeTextAtomic, removeFile, getCredInfo, tokenOf, isExpired, needsLogin, loginGap, isSameLogin, isSlotNewer, compareCred, SAME_LOGIN_MS, NEWER_LOGIN_MS, normEmail, isMailShape, isEmail, isPastName, hasProfile, isSameId, slotDirOf, SLOT_FILES, readSlotFile, readSlot,
     isRefusedName, BAD_NAME, isBadName, loadSlot, isBlank, isOwnCred, writeSlot, writeSlotProfile, writeSlotMeta, listSlotDirs, stringifyLike
 }

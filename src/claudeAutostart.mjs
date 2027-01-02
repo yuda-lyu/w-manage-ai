@@ -3,6 +3,7 @@ import isestr from 'wsemi/src/isestr.mjs'
 import isenum from 'wsemi/src/isenum.mjs'
 import iseint from 'wsemi/src/iseint.mjs'
 import chkPath from 'wsemi/src/chkPath.mjs'
+import htmlEncode from 'wsemi/src/htmlEncode.mjs'
 import execProcess from 'wsemi/src/execProcess.mjs'
 import WDataCsv from 'w-data-csv/src/WDataCsv.mjs'
 import { toDecimal } from './cliCommon.mjs'
@@ -12,9 +13,8 @@ import { toDecimal } from './cliCommon.mjs'
 let TASK_NAME = 'w-manage-ai claude watch'
 
 
-function escXml(s) {
-    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;')
-}
+//escXml, 跳脫為數字參照(如&#x26;); 不用具名參照: 反引號之具名參照(&grave;)不在XML預定義之五種內, 整份XML即不合法
+let escXml = (s) => htmlEncode(String(s), { onlySymbols: true })
 
 
 let isPlainPath = (v) => chkPath(v, 'path') === '' && !v.includes('"')

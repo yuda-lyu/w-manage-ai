@@ -102,6 +102,18 @@ describe('unit-eventIo', function() {
             assert.deepStrictEqual(common.readJsonState(fp, isObj), { state: 'unreadable', value: null, code: 'EBUSY' })
         })
 
+        it('readJsonState: 上層是檔案者為不存在(系統回ENOENT或ENOTDIR皆同); 路徑無效者為讀不到, 不當成不存在', () => {
+            let fp = path.join(fx.root, 'a.json')
+            fs.writeFileSync(fp, '{}')
+            let r = common.readJsonState(path.join(fp, 'b.json'), isObj)
+            assert.deepStrictEqual([r.state, r.value], ['missing', null])
+            failRead(fp, 'ENOTDIR')
+            assert.deepStrictEqual(common.readJsonState(fp, isObj), { state: 'missing', value: null, code: 'ENOTDIR' })
+            for (let v of ['', 'a\0b', null, undefined, 5]) {
+                assert.deepStrictEqual(common.readJsonState(v, isObj), { state: 'unreadable', value: null, code: '' }, String(v))
+            }
+        })
+
         it('readJsonRetry: 一時讀不到者以非阻塞等待重試而讀得; 持續讀不到者約2.5秒後回unreadable; 不存在與毀損者不等', async () => {
             let fp = path.join(fx.root, 'a.json')
             let waits = []

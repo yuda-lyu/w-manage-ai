@@ -137,6 +137,16 @@ describe('unit-claudeAutostart', function() {
             assert.ok(!t.includes('& <test>'), 'raw & and < must not appear')
         })
 
+        it('every special character of XML and the backtick is written as a numeric reference, so the file is well formed for any legal path', function() {
+            let dir = 'C:\\a&b <c> it\'s `d` 中文 &amp; &#38;'
+            let t = buildWatchTaskXml({ ...good, nodePath: `${dir}\\node.exe`, scriptPath: `${dir}\\claudeRotate.mjs`, logPath: `${dir}\\_watch.log` })
+            let ex = dig(parseXml(t), 'Actions', 'Exec')
+            assert.strict.equal(dig(ex, 'Command').text, `${dir}\\node.exe`)
+            assert.strict.equal(dig(ex, 'Arguments').text, `"${dir}\\claudeRotate.mjs" --interval 1 --threshold 99.5 --log "${dir}\\_watch.log"`)
+            assert.strict.equal(dig(ex, 'WorkingDirectory').text, dir)
+            assert.deepStrictEqual([...new Set(t.match(/&[^;]*;/g))].sort(), ['&#x22;', '&#x26;', '&#x27;', '&#x3C;', '&#x3E;', '&#x60;'])
+        })
+
         it('rejects every invalid input and names the field', function() {
             let bad = [
                 [{ nodePath: '' }, /invalid nodePath/], [{ nodePath: 5 }, /invalid nodePath/], [{ nodePath: 'a"b' }, /invalid nodePath/], [{ nodePath: 'a\0b' }, /invalid nodePath/], [{ nodePath: undefined }, /invalid nodePath/],

@@ -54,9 +54,10 @@
 - `startRotateClaude` 啟動即檢查一次,其後於前一次結束後隔 `intervalMs` 再查(不重疊);參數於呼叫時解析一次;檢查拋錯不中止計時器.
 - 登錄、計時(不重疊)、心跳與停止為 `startLoop`(`src/claudeLoop.mjs`),與維持登入之監看者共用;本函數只提供每次檢查所做之事.
 - 每滿 10 分鐘順帶維持各帳號之登入一次(〈R18〉),於該次檢查之結果與自動停止判定之後,不經 `onResult`,另以 `opt.onKeep(k)` 通知(`k` 同 `keepClaude` 之結果;回調拋錯忽略).
-- 回傳 `{ stop, done }`:`stop()` 回傳 Promise(等進行中之檢查結束,重複呼叫回傳同一個),`done` 於計時器停止並移除登錄後 resolve 為 `{ reason, n }`;停止原因 `reason`:`manual`(呼叫 `stop`)、`switched`(`stopAfterSwitch` 自動停止)、`requested`(收到停止請求)、`superseded`(登錄被他方接手).
+- 回傳 `{ stop, done }`:`stop()` 回傳 Promise(等進行中之檢查結束),**停止只執行一次**:`stop` 事件只發一次,原因以第一次呼叫者為準,其後之呼叫(含於 `stop` 事件之回調內)皆回傳同一個 Promise;發出事件前計時已停、`isStopped()` 已為 true,不論其後成敗皆移除登錄並使 `done` 落定.`done` 於計時器停止並移除登錄後 resolve 為 `{ reason, n }`;停止原因 `reason`:`manual`(呼叫 `stop`)、`switched`(`stopAfterSwitch` 自動停止)、`requested`(收到停止請求)、`superseded`(登錄被他方接手).
 - `opt.onTrace` 依 dspec〈計時器相關函數之觀察回調與測試〉(wsemi `getTrace`、凍結之原始值事件、回調錯誤隔離、`stop` 後無事件).事件:`start`、`check`、`result`、`error`、`keep`(順帶之維持登入已執行,只帶計數)、`heartbeat`(singleton 時)、`wait`、`stop`(最後一個,帶 `reason`).
-- 測試以事件同步,不以等待時間判定(唯「停止後無新檢查」之否定斷言以遠大於間隔之時間觀察).
+- 測試以事件同步,不以等待時間判定(唯「停止後無新檢查」之否定斷言以遠大於間隔之時間觀察).停止之同步重入、重複呼叫、非同步失敗、同步拋錯各有一案,`startRotateClaude` 與維持登入之常駐各有一案重入:`test/unit-claudeLoop.test.mjs`.
+- **盤點**:`git grep --untracked -n "startLoop(" -- src`(命中 3:定義 1、`claudeKeep` 1、`claudeRotate` 1);`git grep --untracked -n "trace('stop'" -- src/claudeLoop.mjs`(命中 1).
 
 ### R9 一台一個監看者
 
@@ -85,7 +86,7 @@
 ### R10 開機常駐監看(選配)
 
 - **範圍**:只在 Windows;`claudeAutostart.mjs --xml <檔> [--threshold N] [--interval N]` 產製工作排程 XML 並印出註冊指令,`--status` 唯讀查詢(`schtasks /query`),`--remove` 只印刪除指令.**本套件不自行註冊、不自行刪除任何排程工作**(註冊與刪除須管理員,由使用者於系統管理員終端機執行).
-- **XML 形狀**(skill role-handler-for-schedule-windows 型態 B 常駐):動作為以 node 執行 `claudeRotate.mjs --interval N --threshold T --log <slotsRoot>/_watch.log`;`ExecutionTimeLimit` 為 `PT0S`、`MultipleInstancesPolicy` 為 `IgnoreNew`;觸發為 `BootTrigger` 加每 10 分鐘之 `TimeTrigger`(心跳,已有監看者時新起者立即離開,見 R9);`LogonType` 為 `S4U`(session 0,無視窗,不需密碼),`UserId` 為 `whoami.exe /user` 取得之 SID;檔案編碼 UTF-16LE 含 BOM.任務名 `w-manage-ai claude watch`.
+- **XML 形狀**(skill role-handler-for-schedule-windows 型態 B 常駐):動作為以 node 執行 `claudeRotate.mjs --interval N --threshold T --log <slotsRoot>/_watch.log`;`ExecutionTimeLimit` 為 `PT0S`、`MultipleInstancesPolicy` 為 `IgnoreNew`;觸發為 `BootTrigger` 加每 10 分鐘之 `TimeTrigger`(心跳,已有監看者時新起者立即離開,見 R9);`LogonType` 為 `S4U`(session 0,無視窗,不需密碼),`UserId` 為 `whoami.exe /user` 取得之 SID;檔案編碼 UTF-16LE 含 BOM.任務名 `w-manage-ai claude watch`.填入之值一律經 `escXml`(wsemi `htmlEncode`,`onlySymbols`)跳脫為數字參照;不用具名參照:反引號之具名參照 `&grave;` 不在 XML 預定義之五種內,整份 XML 即不合法.
 - **查詢**:`schtasks /query /tn <任務名> /fo csv /v /nh`,輸出為系統碼頁(繁中 Windows 為 cp950),以自動偵測解碼;一列 CSV(解析交自有套件 w-data-csv 之 `parseCsv`,不自寫,依全域「自寫通用函數前先查既有」),欄位依位置取(第 3 欄下次執行、第 4 欄狀態、第 6 欄上次執行、第 7 欄上次結果;上次結果為有號十進位,另以十六進位顯示).**不用 `/fo list`**:其輸出於欄位前另有空行與「資料夾:」標頭列,依行位置取會整體錯位(2026-12-13 實機驗收所見:下次執行被解成工作名稱;單元測試之假資料未含該標頭列而未察覺——解析器之測試須含真實擷取之輸出,見 `test/unit-claudeAutostart.test.mjs` 之 `realRow`、`realList`).查無者回報未註冊並附 `schtasks` 之原文(實測:「錯誤: 系統找不到指定的檔案。」,經 cp950 正確解碼).
 - **不適用**:非 Windows 平台以離開碼 1 說明結束.
 - **盤點**:`git grep -n -E "schtasks (/create|/delete)" src/`(僅應出現在印給使用者之指令字串,不得有以 `spawn`/`exec` 執行者).

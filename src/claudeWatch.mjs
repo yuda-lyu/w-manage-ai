@@ -5,6 +5,7 @@ import isobj from 'wsemi/src/isobj.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 import isPidAlive from 'wsemi/src/isPidAlive.mjs'
 import delay from 'wsemi/src/delay.mjs'
+import fsReadJson from 'wsemi/src/fsReadJson.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import getTrace from 'wsemi/src/getTrace.mjs'
 import { getClaudePaths } from './claudePaths.mjs'
@@ -277,16 +278,8 @@ function unregisterWatch(p, id, o = {}) {
 
 //readStopRequest, 讀停止請求; 不存在或無法解析回傳null(無法解析者不指名任何監看者, 不回應)
 function readStopRequest(p) {
-    try {
-        let o = JSON.parse(fs.readFileSync(fpStop(p), 'utf8').replace(/^\u{FEFF}/u, ''))
-        if (isobj(o) && Number.isInteger(o.pid) && isestr(o.startedAt)) {
-            return { pid: o.pid, startedAt: o.startedAt }
-        }
-    }
-    catch (err) {
-        //不存在或無法解析
-    }
-    return null
+    let o = fsReadJson(fpStop(p)).success
+    return isobj(o) && Number.isInteger(o.pid) && isestr(o.startedAt) ? { pid: o.pid, startedAt: o.startedAt } : null
 }
 
 

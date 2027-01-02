@@ -1,11 +1,15 @@
-//測試用之極簡XML解析(unit-claudeAutostart使用): 只支援工作排程XML所需之子集(宣告、元素、雙引號屬性、文字、五個預定義實體), 標籤未成對、巢狀錯亂、多個根元素、尾端雜訊即拋錯; 回傳{ name, attrs, children, text }之樹
+//測試用之極簡XML解析(unit-claudeAutostart使用): 只支援工作排程XML所需之子集(宣告、元素、雙引號屬性、文字、五個預定義實體、數字參照), 標籤未成對、巢狀錯亂、多個根元素、尾端雜訊即拋錯; 回傳{ name, attrs, children, text }之樹
 
 let ENTITIES = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': '\'' }
 
 
 function unescapeXml(s) {
-    //只認五個預定義實體, 其餘之&視為錯誤(產製端須已跳脫)
+    //只認五個預定義實體與數字參照(&#x26;、&#38;), 其餘之&視為錯誤(產製端須已跳脫)
     return s.replace(/&[^;\s]*;?/g, (m) => {
+        let num = /^&#(?:x([0-9A-Fa-f]+)|([0-9]+));$/.exec(m)
+        if (num) {
+            return String.fromCodePoint(num[1] ? parseInt(num[1], 16) : parseInt(num[2], 10))
+        }
         if (!(m in ENTITIES)) {
             throw new Error(`xml: unexpected entity ${m}`)
         }

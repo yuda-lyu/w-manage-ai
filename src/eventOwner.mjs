@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import isestr from 'wsemi/src/isestr.mjs'
 import isPlainObj from 'wsemi/src/isPlainObj.mjs'
+import fsRealPath from 'wsemi/src/fsRealPath.mjs'
 import { EventError, readJsonState, writeFileAtomic, sanitizeLine } from './eventCommon.mjs'
 
 
@@ -26,15 +27,10 @@ function findProjectRoot(dir, hasMarker = (d) => fs.existsSync(path.join(d, '.gi
 }
 
 
-//projectKey, 比對用之鍵: 取實體路徑(取不到者用解析後之路徑), 去尾端分隔字元; Windows不分大小寫
+//projectKey, 比對用之鍵: 取實際位置(尚未存在者為最近之既存上層之實際位置接上其餘段; 取不到者用解析後之路徑), 去尾端分隔字元; Windows不分大小寫
 function projectKey(dir, platform = process.platform) {
-    let p = path.resolve(dir)
-    try {
-        p = fs.realpathSync.native(p)
-    }
-    catch (err) {
-        //不存在或不可讀者以解析後之路徑比對
-    }
+    let full = path.resolve(dir)
+    let p = fsRealPath(full) ?? full
     if (p.length > path.parse(p).root.length) {
         p = p.replace(/[\\/]+$/, '')
     }

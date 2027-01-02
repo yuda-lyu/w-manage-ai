@@ -350,7 +350,13 @@ describe('unit-watchClaude', function() {
             assert.strict.equal(readStopRequest(p), null)
             fs.writeFileSync(fpStop(), JSON.stringify({ pid: 1.5, startedAt: 'x' }))
             assert.strict.equal(readStopRequest(p), null)
+            for (let text of ['', ' ', 'null', '5', '"x"', '[]', '{}', '{"pid":1}', '{"pid":1,"startedAt":""}', '{"pid":"1","startedAt":"x"}', '{"pid":1,"startedAt":5}', '\u{FEFF}', '\u{FEFF}\u{FEFF}{"pid":1,"startedAt":"x"}']) {
+                fs.writeFileSync(fpStop(), text)
+                assert.strict.equal(readStopRequest(p), null, JSON.stringify(text))
+            }
             let id = { pid: process.pid, startedAt: iso() }
+            fs.writeFileSync(fpStop(), `\u{FEFF}${JSON.stringify(id)}`)
+            assert.strict.deepEqual(readStopRequest(p), id, 'a byte order mark is ignored')
             fs.writeFileSync(fpStop(), JSON.stringify({ ...id, requestedAt: iso() }))
             assert.strict.deepEqual(readStopRequest(p), id)
             assert.strict.equal(removeStopRequest(p, { pid: process.pid, startedAt: 'other' }), false)

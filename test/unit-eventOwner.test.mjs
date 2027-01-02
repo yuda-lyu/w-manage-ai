@@ -5,7 +5,7 @@ import assert from 'assert'
 import { EVENT_EXIT, getEventPaths } from '../src/eventCommon.mjs'
 import { writeInbox, listInbox, acquireTargetLock } from '../src/eventInbox.mjs'
 import { waitEvent, streamEvent, closeTarget } from '../src/eventWait.mjs'
-import { readOwner } from '../src/eventOwner.mjs'
+import { readOwner, resolveProject, ownedByOther } from '../src/eventOwner.mjs'
 import { spawnSync } from 'child_process'
 import { eventSend } from '../src/eventSend.mjs'
 import { ensureEventHub } from '../src/eventHub.mjs'
@@ -669,6 +669,40 @@ describe('unit-eventOwner', function() {
             let w = await waitEvent({ target: 'k3-cwd', timeoutMin: 0.02, remindMin: 30, cwd: 5 }, opt({ settleMs: 100 }))
             assert.strictEqual(w.state, 'timeout', JSON.stringify(w))
             assert.strictEqual(ownerOf('k3-cwd'), fs.realpathSync.native(process.cwd()))
+        })
+
+        it('專案根之比對鍵: 尚不存在之資料夾, 經連結與直接所指者視為同一專案; 懸空之連結依其所指; 循環之連結以所給之路徑比對', () => {
+            let dir = path.join(fs.realpathSync.native(fx.root), 'keys')
+            let real = path.join(dir, 'real')
+            fs.mkdirSync(real, { recursive: true })
+            let links = { link: real, hang: path.join(dir, 'gone'), loop1: path.join(dir, 'loop2'), loop2: path.join(dir, 'loop1') }
+            let made = []
+            let same = (x, y) => {
+                let px = resolveProject({ owner: x })
+                assert.strictEqual(px.root, path.resolve(x), '專案根照所給之路徑記錄')
+                assert.strictEqual(px.key, resolveProject({ owner: y }).key, x)
+                assert.strictEqual(ownedByOther({ project: y }, px), '')
+                assert.strictEqual(ownedByOther({ project: x }, resolveProject({ owner: y })), '')
+            }
+            try {
+                for (let [k, target] of Object.entries(links)) {
+                    fs.symlinkSync(target, path.join(dir, k), 'junction')
+                    made.push(path.join(dir, k))
+                }
+                same(path.join(dir, 'link'), real)
+                same(path.join(dir, 'link', 'sub', 'deep'), path.join(real, 'sub', 'deep'))
+                same(path.join(dir, 'link', 'sub') + path.sep, path.join(real, 'sub'))
+                same(path.join(dir, 'hang'), path.join(dir, 'gone'))
+                same(path.join(dir, 'hang', 'sub'), path.join(dir, 'gone', 'sub'))
+                let p1 = resolveProject({ owner: path.join(dir, 'link', 'sub') })
+                assert.strictEqual(ownedByOther({ project: path.join(real, 'sub2') }, p1), path.join(real, 'sub2'), '不同資料夾為他專案')
+                let fold = (s) => (process.platform === 'win32' ? s.toLowerCase() : s)
+                assert.strictEqual(resolveProject({ owner: path.join(dir, 'loop1', 'x') }).key, fold(path.join(dir, 'loop1', 'x')))
+            }
+            finally {
+                made.forEach((fp) => fs.unlinkSync(fp))
+            }
+            assert.ok(fs.existsSync(real))
         })
 
         it('eventHookConfig之--handover與--owner帶入hook命令; 未給則不帶', async () => {

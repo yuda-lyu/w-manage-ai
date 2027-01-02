@@ -15,7 +15,7 @@ import fsDeleteFileSafe from 'wsemi/src/fsDeleteFileSafe.mjs'
 import getQuotaClaude from 'w-dispatch-ai/src/quota/getQuotaClaude.mjs'
 import { getClaudePaths, resolveClaudeExe, toExePath } from './claudePaths.mjs'
 import { lockNotes } from './dirLock.mjs'
-import { readJsonFile, writeTextAtomic, getCredInfo, tokenOf, isExpired, needsLogin, loginGap, compareCred, SAME_LOGIN_MS, hasProfile, isSameId, isBlank, isRefusedName, BAD_NAME, writeSlotProfile, writeSlotMeta } from './claudeStore.mjs'
+import { codeOf, readJsonFile, writeTextAtomic, getCredInfo, tokenOf, isExpired, needsLogin, loginGap, compareCred, SAME_LOGIN_MS, hasProfile, isSameId, isBlank, isRefusedName, BAD_NAME, writeSlotProfile, writeSlotMeta } from './claudeStore.mjs'
 import { nameOf, scanSlot, scanSlots, credOf, slotUuid, isProfileOf, accountOf, isTwin } from './claudeSlots.mjs'
 import { SLOTS_LOCK, KEEP_WAIT_MS, CLAUDE_LOCK_NAMES, WORK_NAME, acquireSlotsLock, withSlotsLock, settleSlots, hasLeft, hasRenewing, writeRenewing, removeRenewing, removeExtras } from './claudeSlotsLock.mjs'
 import { readBorrows, borrowOf } from './claudeBorrow.mjs'
@@ -98,9 +98,6 @@ let NOT_OWNER = 'the live login belongs to another account'
 
 
 let failed = (reason) => ({ state: 'failed', reason })
-
-
-let codeOf = (err) => (isobj(err) || err instanceof Error) && isestr(err.code) ? err.code : 'unknown'
 
 
 /**

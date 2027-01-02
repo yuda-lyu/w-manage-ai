@@ -88,6 +88,7 @@
 | 使用中憑證之讀取與所屬帳號之認定、未完成切換之標記 | `src/claudeOwner.mjs` |
 | 使用中之登入屬於誰之認定(何時須問、怎麼問、答案之認定) | `src/claudeLiveOwner.mjs`(`identifyLive`、`withAnswer`) |
 | 使用中之登入與槽位孰新之判準 | `src/claudeStore.mjs`(`compareCred`) |
+| 維持登入與槽位復原之訊息所帶之錯誤代碼(`code X`;只取已知之系統代碼,其餘與讀不到者為 `unknown`,不拋錯) | `src/claudeStore.mjs`(`codeOf`) |
 | 使用中之登入之存回與備份、認不出者之備份與訊息 | `src/claudeAccounts.mjs`(`settleLive`、`unknownLiveErr`) |
 | 監看者之登錄、計時、心跳與停止原因(兩種監看者共用) | `src/claudeLoop.mjs`(`startLoop`) |
 | 每月贈送之 API 額度(兩檔之名稱與形狀、推算、下次重置) | `src/claudeCredit.mjs`;顯示文字於 `src/cliCommon.mjs`(`creditText`) |
@@ -122,6 +123,10 @@
 | 事件類命令列之旗標解析、用法說明與離開碼對應 | `src/cliEvent.mjs`(離開碼值本身為 `src/eventCommon.mjs` 之 `EVENT_EXIT`) |
 
 ## 破壞性變更紀錄
+
+### 晚於 1.0.29
+
+逐項見 README〈Breaking changes〉之 After 1.0.29:停止只執行一次,於 `stop` 事件之回調內再呼叫 `stop` 者得同一個 Promise(R7);對象名之專案根以實際位置比對,含尚未存在者與連結所指之處不存在者(R13);事件類讀檔之上層是檔案者為「不存在」(R15);工作排程 XML 之特殊字元寫為數字參照,解析後之值不變(R10);維持登入與槽位復原之訊息,`code` 只為已知之系統代碼或 `unknown`.
 
 ### 晚於 1.0.28
 
